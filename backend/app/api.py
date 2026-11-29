@@ -1,9 +1,11 @@
 """FastAPI layer for the paper-trading backend (v1).
 
 Long-only cash equities, three portfolios (Momentum, Value, Swing), gross figures.
-Token policy: the Upstox token is accepted per session via POST /session/token and held
-in process memory only. It is never written to disk and never logged. Restarting the
-backend clears it; the app sends it again each morning.
+Token policy: the Upstox token is held in process memory only and is never logged. Two
+sources feed it. On the PC it is sent per session via POST /session/token. On the VM,
+setting LEAP_TOKEN_FILE makes the backend read algo's token file itself, so a daily approval
+needs no paste. The backend never writes the token to disk. Restarting clears it; on the VM it
+is read again from the file.
 
 Orders are matched only against a depth snapshot supplied through the feed boundary
 (POST /snapshots/{instrument_key}). The API does not fetch market data by itself yet.
@@ -14,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sqlite3
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -29,6 +32,7 @@ from app.feed.freshness import FEED_MAX_AGE_MS, FEED_STALE, feed_is_stale
 from app.feed.marks import MarkBook
 from app.feed import prices as price_service
 from app.feed.recorder import FrameRecorder, prune_recordings
+from app.feed.token_source import read_token_file
 from app.feed import upstox_rest
 from app.feed.runner import FeedRunner
 from app.engine import risk as risk_engine
@@ -133,6 +137,26 @@ def init_portfolios(db_path: Path | None = None) -> None:
         c.close()
 
 
+TOKEN_POLL_S = 60.0
+
+
+async def _watch_token_file(path: Path, stop: asyncio.Event) -> None:
+    """Poll algo's token file. Start the feed when a valid new token appears.
+
+    Runs only when LEAP_TOKEN_FILE is set. The sync call never raises for a bad file,
+    so a half-written or missing file is just "none" until the next poll.
+    """
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(sync_token_from_file, path)
+        except Exception:  # noqa: BLE001 - keep polling; log the type, never the token
+            print(f"token watcher: sync failed ({type(sys.exc_info()[1]).__name__})")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=TOKEN_POLL_S)
+        except asyncio.TimeoutError:
+            pass
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     init_portfolios()
@@ -144,6 +168,11 @@ async def _lifespan(_app: FastAPI):
     eod_task = asyncio.create_task(_State.eod.run_forever(stop))
     # Next-session exits: place the scheduled sell at the open, convert stale limits at +15 min.
     next_task = asyncio.create_task(next_session_loop.run_forever(_State.db_path, stop))
+    # Token from algo's file (VM only): LEAP_TOKEN_FILE set means "read the token from this file".
+    token_task = None
+    token_file = os.environ.get("LEAP_TOKEN_FILE")
+    if token_file:
+        token_task = asyncio.create_task(_watch_token_file(Path(token_file), stop))
     try:
         yield
     finally:
@@ -151,6 +180,8 @@ async def _lifespan(_app: FastAPI):
         await task
         await eod_task
         await next_task
+        if token_task is not None:
+            await token_task
 
 
 app = FastAPI(title="Paper trading v1", version="0.1", lifespan=_lifespan)
@@ -213,11 +244,18 @@ def _dec(s: str | None, field: str) -> Decimal | None:
 
 @app.post("/session/token")
 def set_token(body: TokenIn) -> dict:
+    _apply_token(body.token)
+    return {"status": "set", "held_in_memory_only": True, "feed_runner": "running"}
+
+
+def _apply_token(token: str) -> None:
+    """Make `token` the active token and (re)start the feed runner with it.
+
+    Shared by the phone's POST /session/token and the token-file watcher. The token is held
+    in memory and handed to the runner; it is never logged or written to disk here.
+    """
     with _State.lock:
-        _State.token = body.token
-    # Each morning's token replaces the old one. The runner holds the token it was started
-    # with, so a new token means: stop the old runner, start a fresh one. Token goes straight
-    # to the runner; it is not echoed, logged, or written to disk.
+        _State.token = token
     with _State.lock:
         if _State.runner is not None:
             _State.runner.stop()
@@ -229,12 +267,27 @@ def set_token(body: TokenIn) -> dict:
         new_path = _recording_path()
         prune_recordings(RECORDINGS_DIR, RECORDINGS_MAX_BYTES, keep=new_path)
         _State.recorder = FrameRecorder(new_path)
-        _State.runner = FeedRunner(body.token, _watchlist_keys(), match_instrument, FeedHealth,
+        _State.runner = FeedRunner(token, _watchlist_keys(), match_instrument, FeedHealth,
                                    on_quote_hook=wiring.on_quote, on_gap_hook=wiring.on_feed_gap,
                                    trigger_hook=_activate_triggers,
                                    marks=_State.marks, recorder=_State.recorder)
         _State.runner.start()
-    return {"status": "set", "held_in_memory_only": True, "feed_runner": "running"}
+
+
+def sync_token_from_file(path: Path, now_ms: int | None = None) -> str:
+    """Apply the token from algo's file when it is new and valid.
+
+    Returns "applied" (a new token was started), "unchanged" (same token as before), or
+    "none" (no valid token in the file). Never raises for a bad file.
+    """
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    token = read_token_file(path, now)
+    if token is None:
+        return "none"
+    if token == _State.token:
+        return "unchanged"
+    _apply_token(token)
+    return "applied"
 
 
 @app.get("/session/status")
