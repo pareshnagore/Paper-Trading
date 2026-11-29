@@ -38,3 +38,6 @@ leap_ui/apk*.log
 # Scratch and temp
 *.tmp
 *.bak
+
+# Local venv for the Python 3.14 backend test
+.venv314/

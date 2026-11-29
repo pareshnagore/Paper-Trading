@@ -12,6 +12,7 @@ Orders are matched only against a depth snapshot supplied through the feed bound
 from __future__ import annotations
 
 import asyncio
+import os
 import sqlite3
 import threading
 import time
@@ -27,7 +28,7 @@ from app.engine.matching import DepthSnapshot, Level, OrderType, Side
 from app.feed.freshness import FEED_MAX_AGE_MS, FEED_STALE, feed_is_stale
 from app.feed.marks import MarkBook
 from app.feed import prices as price_service
-from app.feed.recorder import FrameRecorder
+from app.feed.recorder import FrameRecorder, prune_recordings
 from app.feed import upstox_rest
 from app.feed.runner import FeedRunner
 from app.engine import risk as risk_engine
@@ -95,6 +96,9 @@ class FeedHealth:
 
 
 RECORDINGS_DIR = Path(__file__).resolve().parents[2] / "data" / "recordings"
+# Cap on the whole recordings folder. Oldest files are deleted first when a new feed starts.
+# One full trading day is about 180 MB, so 3 GB keeps roughly two to three weeks.
+RECORDINGS_MAX_BYTES = int(float(os.environ.get("LEAP_RECORDINGS_MAX_GB", "3")) * 1024**3)
 
 
 def _recording_path() -> Path:
@@ -222,7 +226,9 @@ def set_token(body: TokenIn) -> dict:
         wiring = StopWiring(_State.db_path)
         _State.wiring = wiring
         _State.marks = MarkBook()
-        _State.recorder = FrameRecorder(_recording_path())
+        new_path = _recording_path()
+        prune_recordings(RECORDINGS_DIR, RECORDINGS_MAX_BYTES, keep=new_path)
+        _State.recorder = FrameRecorder(new_path)
         _State.runner = FeedRunner(body.token, _watchlist_keys(), match_instrument, FeedHealth,
                                    on_quote_hook=wiring.on_quote, on_gap_hook=wiring.on_feed_gap,
                                    trigger_hook=_activate_triggers,
