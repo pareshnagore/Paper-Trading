@@ -1,0 +1,40 @@
+.venv
+archive
+.pytest_cache
+Screenshots
+IDEA.md
+paper_trading_app_build_spec_v2.md
+backend/.pytest_cache
+**__pycache__**
+*.pyc
+
+# Local data: databases, backups, recordings, logs, probes
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.jsonl
+*.log
+
+# Secrets and local config
+.env
+.env.*
+*.jks
+*.keystore
+key.properties
+local.properties
+
+# Flutter / Android / IDE build output
+leap_ui/build/
+leap_ui/.dart_tool/
+leap_ui/.idea/
+leap_ui/*.iml
+leap_ui/android/.gradle/
+leap_ui/android/app/build/
+leap_ui/*.out
+leap_ui/apk*.log
+
+# Scratch and temp
+*.tmp
+*.bak

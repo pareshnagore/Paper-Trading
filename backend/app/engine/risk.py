@@ -1,0 +1,112 @@
+"""Portfolio accounting, position sizing and risk readout (spec section 8). Gross, charges excluded in v1.
+
+- equity        = cash + market value of open positions (marked at LTP or the last close given by the caller)
+- planned risk  = (entry - stop) * qty, the amount lost if the stop fills at the stop price
+- open risk     = sum of planned risk over open trades that have a current stop
+- sizing        = floor(risk_budget / risk_per_share), capped by free cash
+- warnings      = open risk above 5% of equity; never blocks an order in v1
+
+All money is Decimal. Nothing here places or changes an order.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import ROUND_FLOOR, Decimal
+
+from app.store import ledger
+from app.store import sell_legs
+
+RISK_PCT = Decimal("0.01")          # 1% of equity per trade (default, per portfolio config)
+OPEN_RISK_WARN = Decimal("0.05")    # 5% of equity aggregate open-risk warning threshold
+D0 = Decimal("0")
+
+
+@dataclass(frozen=True)
+class TradeRisk:
+    trade_id: str
+    qty: int
+    avg_cost: Decimal | None
+    stop: Decimal | None
+    planned_risk: Decimal | None    # None when there is no stop
+
+
+def size_position(equity: Decimal, entry: Decimal, stop: Decimal, free_cash: Decimal,
+                  risk_pct: Decimal = RISK_PCT, tick: Decimal = Decimal("0.05")) -> int:
+    """Suggested quantity for a long trade. Zero if the stop is not below entry."""
+    if stop >= entry or entry <= D0 or stop <= D0:
+        return 0
+    risk_per_share = entry - stop
+    budget = equity * risk_pct
+    by_risk = int((budget / risk_per_share).to_integral_value(rounding=ROUND_FLOOR))
+    by_cash = int((free_cash / entry).to_integral_value(rounding=ROUND_FLOOR))
+    qty = min(by_risk, by_cash)
+    return max(qty, 0)
+
+
+def _current_stop(conn, trade_id: str) -> tuple[str, Decimal] | None:
+    """The trade's protection: the active stop-loss sell, or the pending stop before the fill."""
+    cur = sell_legs.current_stop(conn, trade_id)
+    return None if cur is None else (cur["sl_kind"], Decimal(cur["trigger_price"]))
+
+
+def trade_risk(conn, trade_id: str) -> TradeRisk:
+    qty, avg = ledger.position(conn, trade_id)
+    cur = _current_stop(conn, trade_id)
+    stop = cur[1] if cur else None
+    planned = None
+    if qty > 0 and avg is not None and stop is not None:
+        planned = (avg - stop) * qty
+        if planned < D0:
+            planned = D0  # a stop above cost is a locked gain, not a risk
+    return TradeRisk(trade_id, qty, avg, stop, planned)
+
+
+def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dict:
+    """Portfolio view. marks maps instrument_key -> price used to value open positions.
+
+    A position with no mark is reported as UNVALUED and excluded from equity (never
+    valued at cost or a substitute price).
+    """
+    cash = ledger.portfolio_cash(conn, portfolio_id)
+    reserved = ledger.reserved_cash(conn, portfolio_id)
+    trades = conn.execute(
+        "SELECT t.id, t.instrument_key, COALESCE(i.symbol, t.instrument_key) FROM trades t "
+        "LEFT JOIN instruments i ON i.instrument_key = t.instrument_key "
+        "WHERE t.portfolio_id = ?", (portfolio_id,)).fetchall()  # positions come from executions, not the status flag
+    market_value = D0
+    open_risk = D0
+    unvalued = []
+    positions = []
+    for tid, key, symbol in trades:
+        r = trade_risk(conn, tid)
+        if r.qty == 0:
+            continue
+        mark = marks.get(key)
+        if mark is None:
+            unvalued.append(tid)
+        else:
+            market_value += mark * r.qty
+        if r.planned_risk is not None:
+            open_risk += r.planned_risk
+        positions.append({"trade_id": tid, "instrument_key": key, "symbol": symbol, "qty": r.qty,
+                          "avg_cost": None if r.avg_cost is None else str(r.avg_cost),
+                          "stop": None if r.stop is None else str(r.stop),
+                          "planned_risk": None if r.planned_risk is None else str(r.planned_risk),
+                          "mark": None if mark is None else str(mark)})
+    equity = cash + market_value
+    warn = equity > D0 and open_risk > equity * OPEN_RISK_WARN
+    return {
+        "portfolio_id": portfolio_id,
+        "cash": str(cash),
+        "reserved_cash": str(reserved),
+        "free_cash": str(cash - reserved),
+        "market_value": str(market_value),
+        "equity": str(equity),
+        "open_risk": str(open_risk),
+        "open_risk_pct": None if equity <= D0 else str((open_risk / equity).quantize(Decimal("0.0001"))),
+        "open_risk_warning": warn,
+        "unvalued_trades": unvalued,
+        "positions": positions,
+        "basis": "gross, charges excluded (v1)",
+    }
