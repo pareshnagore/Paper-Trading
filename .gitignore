@@ -41,3 +41,4 @@ leap_ui/apk*.log
 
 # Local venv for the Python 3.14 backend test
 .venv314/
+!backend/tests/fixtures/*.jsonl
