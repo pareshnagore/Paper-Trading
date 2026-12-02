@@ -170,3 +170,23 @@ def test_trigger_placement_is_audited(client):
     finally:
         conn.close()
     assert n == 1
+
+
+def test_waiting_sell_stop_does_not_block_buy_triggers(client):
+    """A waiting SELL stop-loss has no limit price. It must be ignored by BUY activation,
+    not raise on Decimal(None) and stop the loop before the BUY trigger is reached."""
+    buy = _trigger(client, _trade(client), trig="1390").json()["order_id"]
+    sell_trade = _trade(client)
+    conn = api._conn()
+    try:
+        conn.execute(
+            "INSERT INTO orders(id, trade_id, side, order_type, qty, limit_price, validity,"
+            " status, filled_qty, reason, created_at_ms, updated_at_ms, trigger_price, sl_kind)"
+            " VALUES ('or_sellstop', ?, 'SELL', 'MARKET', 5, NULL, 'GTC', 'WAITING_TRIGGER', 0,"
+            " NULL, 0, 0, '1380', 'CANDLE15_CLOSE')", (sell_trade,))
+        conn.commit()
+        assert st.activate_triggers(conn, KEY, D("1395")) == [buy]
+    finally:
+        conn.close()
+    assert _status(client, buy) == "PENDING"
+    assert _status(client, "or_sellstop") == "WAITING_TRIGGER"

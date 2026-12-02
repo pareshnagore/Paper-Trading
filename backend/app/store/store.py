@@ -372,7 +372,8 @@ def activate_triggers(conn, instrument_key: str, ltp: Decimal) -> list[str]:
     rows = conn.execute(
         "SELECT o.id, o.trade_id, o.qty, o.limit_price, o.trigger_price FROM orders o "
         "JOIN trades t ON t.id = o.trade_id "
-        "WHERE t.instrument_key = ? AND o.status = 'WAITING_TRIGGER'", (instrument_key,)).fetchall()
+        "WHERE t.instrument_key = ? AND o.status = 'WAITING_TRIGGER' "
+        "AND o.side = 'BUY' AND o.order_type = 'LIMIT'", (instrument_key,)).fetchall()
     activated = []
     for r in rows:
         if ltp < Decimal(r["trigger_price"]):
