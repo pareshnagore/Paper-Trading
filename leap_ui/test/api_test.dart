@@ -14,6 +14,7 @@ Api _api(http.Response Function(http.Request) handler, List<http.Request> log) {
 }
 
 void main() {
+  orderDetailTests();
   test('bracket buy sends the stop inside the order body', () async {
     final log = <http.Request>[];
     final api = _api((_) => http.Response(
@@ -144,5 +145,18 @@ void main() {
     expect(log.single.url.path, '/orders/trigger');
     expect(jsonDecode(log.single.body), {'trade_id': 'tr_1', 'qty': 1, 'limit_price': '38.1',
         'trigger_price': '38', 'validity': 'DAY'});
+  });
+}
+
+void orderDetailTests() {
+  test('order detail returns executions with their prices', () async {
+    final log = <http.Request>[];
+    final api = _api((_) => http.Response(
+        jsonEncode({'order_id': 'or_2', 'status': 'FILLED', 'fills': [
+          {'price': '1400.50', 'qty': 10, 'level': 0, 'snapshot_id': 's1'},
+        ]}), 200), log);
+    final d = await api.orderDetail('or_2');
+    expect(log.single.url.path, '/orders/or_2');
+    expect((d['fills'] as List).single['price'], '1400.50');
   });
 }

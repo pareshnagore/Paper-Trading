@@ -209,6 +209,10 @@ class Api {
   Future<Map<String, dynamic>> feedStatus() async =>
       Map<String, dynamic>.from(await _get('/feed/status'));
 
+  /// One order with its executions (`fills`: price, qty, level). Read-only.
+  Future<Map<String, dynamic>> orderDetail(String orderId) async =>
+      Map<String, dynamic>.from(await _get('/orders/$orderId'));
+
   /// Fills and stop history for one trade, for the journal screen. Read-only.
   Future<Map<String, dynamic>> trade(String tradeId) async =>
       Map<String, dynamic>.from(await _get('/trades/$tradeId'));
