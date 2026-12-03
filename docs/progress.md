@@ -4,6 +4,183 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ---
 
+## Paper-trading session, 1–3 Dec 2026 (Chat 11: VM goes live, trigger fix, Nifty 500 equity batching)
+
+### 1 Dec 2026: VM goes live, phone moved to VM, memory logger
+
+Paresh asked to run the backend on the VM as the live service, move the phone to it, and watch the
+feed, the recording cap and memory use. He owns algo, and approved the `leap` service and the memory
+logger. He ruled out any VM reboot without his explicit go-ahead.
+
+**Built and done:**
+- `leap` systemd unit installed and enabled (`/etc/systemd/system/leap.service`), bound to
+  `100.80.104.20:8000` (Tailscale only), `LEAP_TOKEN_FILE` set to algo's token file. Started 06:44 IST.
+- Live data copied from the PC to the VM with the service stopped, sha256 verified: `data/paper.db`,
+  `data/eod.db`, `config/watchlist.txt`. The VM's earlier empty `paper.db` is in `data/backup/`.
+- Watchlists on the VM: Momentum (4), Value (3), Swing (1).
+- Phone: APK rebuilt with `LEAP_API=http://100.80.104.20:8000`, installed 06:46 IST. The VM log shows
+  the phone's watchlist requests.
+- The PC backend is not running and is not needed. One writer per database: the VM only.
+- Leap service restarted once at 07:03 (market closed). Token reloaded from algo's file. No data lost.
+- Memory logger: `leap-memlog.timer` runs `~/leap/ops/memlog.sh` every 5 minutes, writing
+  `~/leap/ops/memlog.csv` (load, RAM, swap, swap-in/out counters, leap and algo RSS and swap).
+  Installed 07:21 IST, read-only except its own CSV.
+
+**Memory findings (07:05 IST, market closed):**
+- RAM 958 MB total, about 335 MB used, about 470 to 565 MB available.
+- Swap: 1 GB swapfile, about 120 MB used. Leap uses 0 kB swap. The per-process swap total (about 95 MB)
+  is held by algo's processes (gunicorn x2, webhook) and system daemons. The rest is swap cache.
+- Leap RSS about 65 MB. Algo's processes about 16 MB RSS each.
+
+**Checked and confirmed:**
+- VM and phone endpoints answer: `/docs` 200, `/session/status` token_set true, `/watchlists` 200.
+- The VM clone is at `f802558`, the same as local HEAD. `~/leap/backend/app` matches `~/leap-src/backend/app`
+  (diff empty). I did not hash-compare the VM against the local working tree.
+- No `.env` on either side. Config is by environment variable only.
+
+**Not verified yet:**
+- Feed: `runner_running` true, but no frames at 07:05. The first real check is after 09:15.
+- Recording cap (3 GB, `LEAP_RECORDINGS_MAX_GB`): pruning runs only at file roll-over, not
+  continuously. Daily size on the VM is unmeasured.
+- Reboot survival of the `leap` unit: enabled, but untested. Not to be tested without the owner's go-ahead.
+- Test suite on the VM: 322 passed earlier; 310 after the archive was missing. Gap not explained.
+
+**Risks noted:**
+- Algo's crontab runs `sudo reboot` if the metadata server is unreachable (every 10 minutes). It is
+  algo's line and was not changed. A reboot would stop leap until the service starts again.
+- Token has two possible sources (Session tab paste, token file). The file watcher overwrites a paste
+  within 60 s. Use one source only.
+- The phone's Tailscale must be on for the app to reach the VM.
+
+**Orders page, Filled cards (1 Dec 08:03 IST, app only, no backend change):**
+- The top-right 'Filled' status chip is replaced by the average fill price (`₹x`). The fill date chip stays.
+- The price comes from `GET /orders/{id}` (`fills[].price`, quantity-weighted average over all executions).
+  The list endpoint has no fill prices, so the app fetches each filled order's detail on load.
+- One fill shows its price as stored. Several fills show the average to 2 decimals.
+- The Limit price is no longer used as the fill price, since it is not the price the order filled at.
+- Checked: analyze clean, 15 tests pass (new test for order detail). APK installed 08:03 IST; the phone's
+  VM log shows the per-order fetches. Not yet checked visually on the phone.
+- Code: `leap_ui/lib/orders_page.dart` (`_avgFillPrice`, `_OrderCard`), `leap_ui/lib/api.dart` (`orderDetail`).
+
+**Evening check, 1 Dec 19:53 IST (market closed):**
+- Feed ran to the 15:29 close: 129,626 frames, 168 MB recording. Stale feed after close is expected.
+- CORRECTION: the earlier 'leap uses no swap' (07:05) was true only then. From 08:15 the leap process has had
+  its idle pages swapped out. By 19:50 it had about 170 MB in swap and 14 MB resident. Each request then
+  pulls pages back in, which is the likely cause of the slow app. Swap-out pages: 154,802 at 07:21 to 222,521 at 19:35.
+- Cause of the slowness: algo's `minute_ohlc_job.py` (cron 18:50) is still running after 67 min at 83% CPU, with
+  RSS about 190 to 500 MB and about 213 MB now. Its log has 907k 'Error in ...' lines. The last log line says
+  'completed for 2026-11-30', so it is either stuck or re-running. Algo's owner must decide.
+- Leap bug (not user-visible yet): `store/store.py:activate_triggers` assumes every WAITING_TRIGGER order is a
+  BUY LIMIT. A SELL stop-loss (CANDLE15_CLOSE on ANANTRAJ, trigger 451, limit NULL) makes `Decimal(None)` raise on
+  every tick at or above 451. That gave 3,032 'trigger hook failed' errors from 14:29, and the loop stops at the
+  first error. No BUY trigger shares an instrument with a waiting SELL stop, so no order was skipped. Fix:
+  filter to BUY LIMIT and add a test. APPLIED 2 Dec (see 2 Dec below).
+- The other waiting SELL stop is the NYKAA DAILY_CLOSE stop (trigger 358).
+- Memory: 958 MB total, 263 MB available, swap 333 of 1,023 MB used. Recordings 161 MB of a 3 GB cap.
+  At about 170 MB per session day, the cap is reached in roughly 17 sessions.
+
+**Left open:**
+- After 09:15: check `/feed/status`, the journal for errors, and the memlog for swap-in/out during
+  the session.
+- Review `memlog.csv` at end of day for peaks and swap activity.
+- Decide on the algo `sudo reboot` watchdog line with its owner.
+- Hindsight curated 1 Dec 2026: about 20 stale leap entries invalidated and verified by GET (PC backend, old phone target, planned unit, test counts, swap, old APK installs, token-watchdog rules), plus observations dropped with their sources. Four current-state entries retained. Valid entries went from 1418 to 1387.
+
+### 2 Dec 2026: trigger fix and leap restart
+
+Paresh approved the trigger fix and a leap restart. RAM upgrade ruled out; swappiness to be explored in the evening.
+
+**Done:**
+- `activate_triggers` (`backend/app/store/store.py`) now activates only BUY LIMIT triggers. A waiting SELL stop-loss
+  no longer raises `Decimal(None)` and stops the loop. Regression test added (`test_waiting_sell_stop_does_not_block_buy_triggers`).
+  Test first: it failed with the production TypeError, then passed after the fix.
+- Commit `a5c6846` pushed to origin/main. Backend suite: 323 pass locally and on the VM.
+- VM clone pulled, changed files copied to `~/leap/backend`, `leap` restarted 08:19 IST. Token loaded from algo's file.
+  Watchlists 200. Both waiting SELL stops (NYKAA DAILY_CLOSE 358, ANANTRAJ CANDLE15_CLOSE 451) still WAITING_TRIGGER.
+- Algo's `minute_ohlc_job.py` had finished by 08:10; VM was quiet before the restart.
+
+**Open:**
+- After 09:15: confirm no 'trigger hook failed' lines in `journalctl -u leap`, and feed frames rise. Checked on the evening of 2 Dec: 0 'trigger hook failed' lines in the journal today.
+- NYKAA DAILY_CLOSE stop (`or_67e2f7e3`): breached at the 2 Dec EOD close 360.4 vs trigger 363. The planned exit is a DAY sell limit 359.35 for 20 shares at the 3 Dec open. Outcome not yet checked (the 3 Dec open was not checked in this session).
+- Evening: explore swappiness reduction (currently 60) on the VM; RAM stays as is.
+- Algo's `sudo reboot` watchdog line still open with its owner.
+
+### 3 Dec 2026: algo equity universe, batching, coverage test
+
+Paresh asked to replace algo's equity step, which failed on most runs, with the Nifty 500 universe in batches,
+then to test coverage. Algo's job is algo's project; the change was reviewed by Paresh before it was applied.
+The algo code is not in this repo.
+
+**Algo change, applied 3 Dec 11:58 IST on the VM:**
+- `~/algo/ingestion/minute_ohlc_job.py` replaced. The original is kept as `minute_ohlc_job_v1.py` (rollback:
+  copy it back over the job). The 18:50 cron entry is unchanged and points at the same path.
+- Index step: same queries, one batch (214 instruments). Output unchanged.
+- Equity universe: Nifty 500 from NSE's official CSV. 495 of 501 symbols map to NSE_EQ. Not in
+  instrument_master: BAGMANE, BIRET, EMBASSY, HEGAM, ICICILIFE, LTM.
+- Saved copy: `~/algo/data/reference/ind_nifty500list.csv`. Used for 30 days with no network call. If the
+  download fails, the saved copy is used at any age, with a warning. If no copy exists, the equity step is
+  skipped and the index still runs.
+- Equity batching: 250 instruments per fetch-and-load batch (495 = 2 batches), one WRITE_APPEND load each.
+- Rerun safety: before the first equity batch, the job deletes today's rows for those 495 instruments
+  (partition-pruned on trade_date). The index step has no such delete, so an index rerun on the same day
+  would duplicate index rows. This is unchanged from before.
+
+**Coverage test:**
+- 1 Dec: 170 of 495 Nifty 500 names wrote candles (about 34%). Large caps failed on every run.
+- 3 Dec, 12:12 IST, read-only probe (same Upstox calls, no writes): 495 of 495 returned candles, 177 to 181
+  each. Large caps included.
+- 3 Dec, 12:22 to 12:37 IST, live equity-only run (index step skipped): 495 instruments, 94,969 rows,
+  0 duplicate candles, 0 `Error in` lines, 852 seconds.
+- Cause of the 1 Dec failures is not confirmed. Working hypothesis: the 1 Dec job requested about 6,000
+  instruments in one run and got UDAPIN errors for about 75% of them. Today's 495-name run had none. One
+  good day is not proof.
+- Full job estimate: equity about 14 min plus index about 3 min, so about 17 min.
+
+**Tonight (3 Dec, 18:50):** deletes the 495 instruments' rows for 3 Dec and reloads the full day, replacing
+the 12:22 partial rows. Writes the 3 Dec index rows once (none existed at 12:00).
+
+**Open:**
+- Tonight: check the 3 Dec full-day equity coverage in `market_data.minute_ohlc` and the 18:50 log for `Error in`.
+- Swap review tonight: decide whether the 1 GB swapfile is still needed, from `~/leap/ops/memlog.csv`
+  (swap in/out during the session). No decision yet.
+- Algo's `sudo reboot` watchdog line: still with its owner.
+
+
+## Paper-trading session, 30 Nov 2026 (Chat 10: VM backend setup, token from algo's file)
+
+Paresh asked me to set up the backend on the VM (`vmi`) so it runs without his PC, and to keep the
+local backend running for the 1 Dec market session. He said to park any blocked step and not touch
+algo's project, cron, or VM shutdown.
+
+**Built and pushed (commit `f802558`):**
+- `backend/app/feed/token_source.py`: reads algo's `upstox_access_token.json`. Refuses a missing,
+  malformed, or expiring token (under 10 minutes left, same margin as algo).
+- `backend/app/api.py`: `_apply_token` is shared by `POST /session/token` and the file watcher.
+  The watcher polls every 60 s and only runs when `LEAP_TOKEN_FILE` is set. Unset (PC default),
+  behaviour is unchanged.
+- Tests: 10 token-file cases and 2 watcher cases. Backend total 322 pass.
+
+**Done on the VM:**
+- Pulled `f802558` into `~/leap-src` and copied `backend/` to `~/leap/`. Tests: 322 pass, exit 0.
+- Verified the token file is readable by `pareshnagore`. Its timestamp is 29 Nov, so it is probably
+  expired until Paresh approves a new token. The watcher waits for a valid one.
+
+**Not done (parked):**
+- The systemd unit for leap was prepared and copied, but the install command timed out with no
+  approval, so nothing was installed. Unit: `WorkingDirectory=~/leap/backend`,
+  `LEAP_TOKEN_FILE` set, `--host 100.80.104.20 --port 8000` (Tailscale only, no public bind),
+  `Restart=always`. Next: install it, start it, and check `/feed/status`.
+- Feed auto-start on the VM is therefore not live yet.
+
+**Local:**
+- The local backend was not running. Started it in the background on `0.0.0.0:8000` (HTTP 200).
+  Not restarted during a session, so no token was cleared. It has no token yet.
+
+**Left open:**
+- Install and start the VM systemd unit (needs Paresh's approval).
+- On the VM, confirm the Upstox token is refreshed by algo's approval before 09:15 IST.
+- Open decision for later: whether the PC should also use token-from-file. For now the PC keeps the Session-tab paste.
+
 ## Paper-trading session, 27 Nov 2026 (P&L bug, buy edits, market buy, Positions Open/Closed)
 
 Continued on 28 Nov 2026 (same session, later work, all in this section).

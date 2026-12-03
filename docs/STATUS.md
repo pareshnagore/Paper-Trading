@@ -1,20 +1,34 @@
 # Paper-trading app ("Sulfur"): status
 
-Updated 28 Nov 2026, 23:51 IST. Source of truth for the project. Older notes are in
+Updated 3 Dec 2026, 13:02 IST. Source of truth for the project. Older notes are in
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
-- Upstox token: paste on the phone's Session tab each day. It is held in backend memory only; any
-  backend restart clears it. The backend was restarted at 22:54 on 28 Nov. `/session/status` showed
-  `token_set: true` at 23:51 (how it was set is not recorded).
-- Tests: backend 306 pass; Flutter 14 pass; `flutter analyze` clean (last run 28 Nov 23:49).
+- **Live backend is the VM** (`vmi`, e2-micro): systemd unit `leap` (enabled, Restart=always), bound to
+  `100.80.104.20:8000` (Tailscale only). Unit: /etc/systemd/system/leap.service. Code at `a5c6846` (2 Dec: BUY-only trigger activation).
+  `LEAP_TOKEN_FILE` points at algo's token file. Live data: `~/leap/data/paper.db`, `eod.db`,
+  `config/watchlist.txt` (copied from PC 1 Dec 06:44, sha256 verified).
+- **Algo's equity step (algo's project; changed on the VM 3 Dec 11:58 IST):** equity universe is the Nifty 500
+  (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
+  as `~/algo/ingestion/minute_ohlc_job_v1.py`. Coverage on 3 Dec: 495 of 495 returned candles. Details: progress.md, 3 Dec.
+- **PC backend is not used and not running.** One writer per database: the VM only.
+- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 1 Dec 06:46 IST.
+  Phone Tailscale must be on to reach the VM.
+- **Upstox token:** read from algo's token file (`~/algo/auth/upstox_access_token.json`, refreshed by
+  algo's 05:50 cron) by a watcher every 60 s. A Session-tab paste also works, but the file overwrites it
+  within 60 s. Use one source only.
+- **Memory logger:** `leap-memlog.timer` writes `~/leap/ops/memlog.csv` every 5 min (installed 1 Dec 07:21).
+  Swap review due the evening of 3 Dec: is the 1 GB swapfile still needed? Not decided yet.
+- **Not verified yet:** feed frames (check after 09:15 IST), recording cap at 3 GB under real load, and
+  reboot survival of the `leap` unit (no VM reboot without the owner's go-ahead).
+- **Algo's crontab** has a line that runs `sudo reboot` if the metadata server is unreachable. It belongs
+  to algo's owner and is unchanged.
+- Tests: backend 323 pass at `a5c6846` (2 Dec), on the PC and the VM.
+- Flutter: 15 pass; `flutter analyze` clean (3 Dec, at `54ffde9`).
 - App name is "Sulfur". Package id `in.paresh.leap_ui` stays (installs update in place; a change would
   reset the stored token).
-- Phone: SM-E346B, device id RZCW915GE2D. Install with `adb install -r`. Connected at 23:51 on 28 Nov.
-- The installed APK was rebuilt and installed on 28 Nov at about 23:49. It includes the price rule and
-  the Watchlist 'As of' footer.
 - Build Flutter from PowerShell, not bash (see Build notes).
-- Start the backend from `backend/` with `..\.venv\Scripts\python.exe -m uvicorn app.api:app --host 0.0.0.0 --port 8000`.
+- Local run, only if the VM is down: from `backend/`, `..\.venv314\Scripts\python.exe -m uvicorn app.api:app --host 0.0.0.0 --port 8000`.
   Log: data\backend_api.log. Run tests from `backend/`.
 
 ## Done (built and verified)
@@ -103,6 +117,8 @@ STATUS.bak-*.md files; do not work from them.
 - Migration: live database migrated 25 Nov (backup first). Old stop rows kept as read-only history.
 
 ### Flutter app
+- Filled order cards show the average fill price in place of the status chip (1 Dec). Price comes from
+  `GET /orders/{id}` executions. Commit `54ffde9`. Not yet checked visually on the phone.
 - Sell ticket (25 Nov): Exit opens it with Limit, Market or Stop-loss, quantity up to the free shares.
   Exit All Now sits behind its own confirmation. Orders edits sells on the same ticket.
 - Renamed to "Sulfur" (26 Nov): Android label and in-app title.
@@ -123,7 +139,7 @@ STATUS.bak-*.md files; do not work from them.
   DAY expiry at 15:30.
 - Reconnect backoff fix in the feed worker (grows on silent connections; resets only after a frame).
 
-## Current state (28 Nov 2026, 23:51 IST)
+## Historical state (28 Nov 2026, 23:51 IST). Current state is in Read first.
 - Market closed (Saturday). No feed. Backend running the new code since 22:54. `token_set: true` at 23:51.
 - Phone: connected at 23:51. Installed APK is the 28 Nov 23:49 build (price rule and 'As of' footer).
 - Open trades (from `data/paper.db`, not live prices):
@@ -168,6 +184,8 @@ Closed 27 Nov 2026 by the owner's decision. Not to be worked on unless the owner
 - Receive-time steps backwards (23 Nov). Not investigated further.
 
 ## Pending: operations
+- Algo equity (3 Dec): check 3 Dec full-day coverage in `market_data.minute_ohlc` after the 18:50 run. Rollback:
+  copy `~/algo/ingestion/minute_ohlc_job_v1.py` over `minute_ohlc_job.py`. Index rerun on one day duplicates index rows (unchanged).
 - Upstox token: pasted daily; held in backend memory only. Restart clears it.
 - EOD scheduler runs inside the API. A restart on the day skips the 16:30 run; use POST /eod/run/{date}.
 - 23 Nov EOD: collected manually at 18:24 (18 of 18 instruments). Finality unverified.
@@ -178,7 +196,7 @@ Closed 27 Nov 2026 by the owner's decision. Not to be worked on unless the owner
 ## Build notes
 - Backend tests: `..\.venv\Scripts\python.exe -m pytest -q` from `backend/`.
 - Flutter analyze and tests: run from PowerShell. From bash, `flutter` fails with "Unable to find git".
-- APK: PowerShell, `flutter build apk --debug --dart-define=LEAP_API=http://100.74.120.51:8000`, then
+- APK: PowerShell, `flutter build apk --debug --dart-define=LEAP_API=http://100.80.104.20:8000` (the VM), then
   `adb install -r build\app\outputs\flutter-apk\app-debug.apk`.
 - Background jobs in bash lose PATH (no `tail`, `grep`, `dirname`, `powershell.exe`). Run them in the foreground.
 - Start the backend with `terminal(background=true)` and a notify pattern. Never use `&` in the foreground.
@@ -214,7 +232,7 @@ Closed 27 Nov 2026 by the owner's decision. Not to be worked on unless the owner
 - Historical-endpoint comparison at 16:30.
 
 ## Locations
-- Project root: D:\Hermes\leap (not a git repo).
+- Project root: D:\Hermes\leap (git repo, branch main, origin github.com/pareshnagore/Paper-Trading).
 - Backend: backend/app (api.py, engine, store, feed, eod). Sell legs: backend/app/store/sell_legs.py.
   Price rule: backend/app/feed/prices.py. Schema migrations: backend/app/store/store.py (`_migrate_*`).
   Tests: backend/tests.
