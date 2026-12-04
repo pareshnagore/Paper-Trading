@@ -1,30 +1,34 @@
 # Paper-trading app ("Sulfur"): status
 
-Updated 3 Dec 2026, 13:02 IST. Source of truth for the project. Older notes are in
+Updated 4 Dec 2026, 14:36 IST. Source of truth for the project. Older notes are in
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
 - **Live backend is the VM** (`vmi`, e2-micro): systemd unit `leap` (enabled, Restart=always), bound to
-  `100.80.104.20:8000` (Tailscale only). Unit: /etc/systemd/system/leap.service. Code at `a5c6846` (2 Dec: BUY-only trigger activation).
+  `100.80.104.20:8000` (Tailscale only). Unit: /etc/systemd/system/leap.service. Committed code `a5c6846` (2 Dec). Since 4 Dec 14:27 the VM also runs the avg-fill backend change,
+  copied from the PC working tree (not committed yet; see Done).
   `LEAP_TOKEN_FILE` points at algo's token file. Live data: `~/leap/data/paper.db`, `eod.db`,
   `config/watchlist.txt` (copied from PC 1 Dec 06:44, sha256 verified).
 - **Algo's equity step (algo's project; changed on the VM 3 Dec 11:58 IST):** equity universe is the Nifty 500
   (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
   as `~/algo/ingestion/minute_ohlc_job_v1.py`. Coverage on 3 Dec: 495 of 495 returned candles. Details: progress.md, 3 Dec.
 - **PC backend is not used and not running.** One writer per database: the VM only.
-- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 1 Dec 06:46 IST.
+- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 4 Dec 14:29 IST (includes
+  the avg-fill change).
   Phone Tailscale must be on to reach the VM.
 - **Upstox token:** read from algo's token file (`~/algo/auth/upstox_access_token.json`, refreshed by
   algo's 05:50 cron) by a watcher every 60 s. A Session-tab paste also works, but the file overwrites it
   within 60 s. Use one source only.
 - **Memory logger:** `leap-memlog.timer` writes `~/leap/ops/memlog.csv` every 5 min (installed 1 Dec 07:21).
-  Swap review due the evening of 3 Dec: is the 1 GB swapfile still needed? Not decided yet.
-- **Not verified yet:** feed frames (check after 09:15 IST), recording cap at 3 GB under real load, and
-  reboot survival of the `leap` unit (no VM reboot without the owner's go-ahead).
-- **Algo's crontab** has a line that runs `sudo reboot` if the metadata server is unreachable. It belongs
-  to algo's owner and is unchanged.
-- Tests: backend 323 pass at `a5c6846` (2 Dec), on the PC and the VM.
-- Flutter: 15 pass; `flutter analyze` clean (3 Dec, at `54ffde9`).
+  Swap: `vm.swappiness` set to 10 on 4 Dec 2026, persisted in
+  `/etc/sysctl.d/99-leap-swappiness.conf`. The 1 GB swapfile is kept as a spike buffer. Removal not decided;
+  review after a week of memlog data.
+- **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
+- **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
+  by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
+- Tests: backend 330 pass on the PC (4 Dec, incl. 7 avg-fill tests). On the VM only those 7 were run (4 Dec);
+  the full VM suite is not re-run, per the owner.
+- Flutter: 16 pass; `flutter analyze` clean (4 Dec).
 - App name is "Sulfur". Package id `in.paresh.leap_ui` stays (installs update in place; a change would
   reset the stored token).
 - Build Flutter from PowerShell, not bash (see Build notes).
@@ -32,6 +36,19 @@ STATUS.bak-*.md files; do not work from them.
   Log: data\backend_api.log. Run tests from `backend/`.
 
 ## Done (built and verified)
+
+### VM checks (4 Dec 2026)
+- VM reboot test 4 Dec 13:08:47 IST (`shutdown -r`, owner's go-ahead). Back up 13:10:13 (about 90 s). `leap`,
+  `upstox-webhook`, `tailscaled`, `cron`, `leap-memlog.timer` all active and enabled. Feed live (`feed_stale` false).
+  Swappiness 10 persisted. Memory logger writing again. Reboot survival: verified.
+- Algo equity 3 Dec: `portfolio-350213.market_data.minute_ohlc` has 709 instruments on 3 Dec (495 equity + 214 index)
+  and 265,875 rows, equal to the batch counts in `minute_ohlc.log` (80,250 index + 185,625 equity). Duplicate check
+  not run.
+- `data/eod.db` `eod_bars` has 19, 18, 19 and 19 rows for 30 Nov, 1, 2 and 3 Dec (writer not checked).
+- NYKAA DAILY_CLOSE stop (trade `tr_6647483e`): breached at 2 Dec EOD; NEXT_SESSION DAY limit 359.35 filled
+  20 @ 361.90 on 3 Dec 09:15:13. Trade CLOSED, realised 162.90 gross.
+- Trigger hook: 0 'trigger hook failed' lines in the leap journal on 3 Dec.
+- Feed live on 4 Dec (checked): `feed_stale` false, `feed_age_ms` 967.
 
 ### Price rule: one source for Watchlist and Positions (28 Nov 2026)
 - A price is shown when its trade is within 60 s: feed tick first, then the REST quote (REST carries
@@ -116,9 +133,21 @@ STATUS.bak-*.md files; do not work from them.
 - Cancel a waiting or pending sell: the free shares come back. A cancelled stop is not restored.
 - Migration: live database migrated 25 Nov (backup first). Old stop rows kept as read-only history.
 
+### Average fill price on the backend (4 Dec 2026, deployed 14:27)
+- `avg_fill_price` on each order in `GET /orders` and `GET /orders/{id}`. Computed on read from `executions`
+  (no new column). Quantity-weighted, `Decimal`, 2 decimals, ROUND_HALF_UP, string. Partial fills use the quantity
+  filled so far. Null when nothing is filled.
+- Code: `backend/app/api.py` (`_avg_fill_price`, list endpoint: one query for all fills in the list).
+  Tests: `backend/tests/test_avg_fill_price.py` (7). Backend suite 330 pass on the PC.
+- App: Orders page reads the field. The per-order detail loop and the app-side average are removed.
+  Chip shows for filled and partly filled orders. `flutter analyze` clean; 16 tests pass.
+- Deployed 4 Dec 14:27 IST: `api.py` on the VM (backup `~/api.py.pre-avgfill-20261204`), `leap` restarted (token loaded,
+  feed live). Served check: all 9 orders carry `avg_fill_price`. APK installed on the phone at 14:29 (`adb install -r`).
+- Phone (owner, 4 Dec): filled cards show the price. The price values were not checked; any bug will be raised separately.
+
 ### Flutter app
-- Filled order cards show the average fill price in place of the status chip (1 Dec). Price comes from
-  `GET /orders/{id}` executions. Commit `54ffde9`. Not yet checked visually on the phone.
+- Filled order cards show the average fill price in place of the status chip (1 Dec). Commit `54ffde9`.
+  Superseded on 4 Dec by the backend field above.
 - Sell ticket (25 Nov): Exit opens it with Limit, Market or Stop-loss, quantity up to the free shares.
   Exit All Now sits behind its own confirmation. Orders edits sells on the same ticket.
 - Renamed to "Sulfur" (26 Nov): Android label and in-app title.
@@ -139,21 +168,6 @@ STATUS.bak-*.md files; do not work from them.
   DAY expiry at 15:30.
 - Reconnect backoff fix in the feed worker (grows on silent connections; resets only after a frame).
 
-## Historical state (28 Nov 2026, 23:51 IST). Current state is in Read first.
-- Market closed (Saturday). No feed. Backend running the new code since 22:54. `token_set: true` at 23:51.
-- Phone: connected at 23:51. Installed APK is the 28 Nov 23:49 build (price rule and 'As of' footer).
-- Open trades (from `data/paper.db`, not live prices):
-  - HDFCLIFE, Swing: OPEN, 50 shares. Realised to date -227.50.
-  - NYKAA, Momentum: OPEN, 20 shares. No realised yet. Protected by a daily-close stop at 345.
-- Active sell orders:
-  - HDFCLIFE LIMIT SELL 50, PENDING (Swing).
-  - NYKAA MARKET SELL 20, WAITING_TRIGGER, stop rule DAILY_CLOSE, trigger 345 (Momentum).
-- One pending stop is recorded (`pending_stops`). Check the DB for its trade before relying on it.
-- Closed trades: INDHOTEL (stop hit, -215.45), ABCAPITAL (15-minute close stop, -80.00), and one Value trade
-  (-456.04).
-- Two trades are PENDING with no executions (tr_32ecf26c and tr_758c9c28, both Momentum). Likely stale test
-  records. Confirm before any cleanup.
-
 ## Pending: build (v2)
 1. **Trailing stop, 1% trail.** Decided 28 Nov 2026. Stop follows the high-water mark at 1% below it, moves
    up only, each move stored as a new version. Not built.
@@ -172,22 +186,33 @@ STATUS.bak-*.md files; do not work from them.
 - The last-book cache is in memory: the first exit after a backend restart waits for a fresh book.
 - Market-buy cash check uses the last book; a live fill is not yet verified.
 - Alerts are API-only.
+- Algo EOD equity: 679 instruments return no candles each run. Owner's decision (4 Dec): ignore, no filtering.
 
 ## Bugs
 - None open. Earlier items are in Done.
 
 ## Open investigations
-Closed 27 Nov 2026 by the owner's decision. Not to be worked on unless the owner reopens them.
+Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owner reopens them.
+- Midnight memory spike, 2 to 3 Dec (about 320 MB process). Closed 4 Dec 2026, ignored by the owner. Owner's
+  explanation (not verified): the 2 Dec minute job ran for hours on the old universe. It now runs about 18 min on 495 instruments.
 - Crossed books (23 Nov and earlier). The matcher refuses them; no fills came from them.
 - Feed silence (20 Nov, 23 Nov outages). Freshness gate held; no false fills.
 - Upstox 401 loop (25 Nov). Cause not investigated further.
 - Receive-time steps backwards (23 Nov). Not investigated further.
 
 ## Pending: operations
-- Algo equity (3 Dec): check 3 Dec full-day coverage in `market_data.minute_ohlc` after the 18:50 run. Rollback:
-  copy `~/algo/ingestion/minute_ohlc_job_v1.py` over `minute_ohlc_job.py`. Index rerun on one day duplicates index rows (unchanged).
+- Swap file removal: review after about a week of memlog data (about 11 Dec). The 1 GB swapfile stays until then.
+- Recording cap (3 GB): check after 25 Dec.
+
+## Operations notes
+- Algo EOD equity: 679 instruments return no candles on each run (3 Dec: 536 BSE_EQ, 143 NSE_EQ). Owner's decision
+  (4 Dec): no fix pattern, no instrument filtering. Batching is deployed in algo's `eod_equity.py` (BATCH_SIZE 250),
+  previous version kept as `eod_equity_v1.py`. Sleep stays 0.5 s (owner, 4 Dec): the Upstox limit is 500 per minute,
+  and the logs show HTTP 429 in one minute job run, so a lower sleep needs a test first.
 - Upstox token: pasted daily; held in backend memory only. Restart clears it.
-- EOD scheduler runs inside the API. A restart on the day skips the 16:30 run; use POST /eod/run/{date}.
+- EOD scheduler (`app/eod/scheduler.py`): on start it waits for the next 16:30 IST trading day. A restart before 16:30
+  still runs that day's EOD; after 16:30 that day's run is skipped, use POST /eod/run/{date}. A restart during the run
+  would stop it midway (not tested). The run needs a token in memory at 16:30.
 - 23 Nov EOD: collected manually at 18:24 (18 of 18 instruments). Finality unverified.
 - 2027 holiday calendar: owner supplies it when available. Do not raise it again until then.
 - Holiday list in `market_hours.py` covers 2026 only. Re-verify the list each December.
@@ -199,6 +224,8 @@ Closed 27 Nov 2026 by the owner's decision. Not to be worked on unless the owner
 - APK: PowerShell, `flutter build apk --debug --dart-define=LEAP_API=http://100.80.104.20:8000` (the VM), then
   `adb install -r build\app\outputs\flutter-apk\app-debug.apk`.
 - Background jobs in bash lose PATH (no `tail`, `grep`, `dirname`, `powershell.exe`). Run them in the foreground.
+- VM backend deploy: back up the live file, copy the changed files to `~/leap/backend`, compile, then
+  `sudo systemctl restart leap`. The API binds to `100.80.104.20`, so check with that address, not 127.0.0.1.
 - Start the backend with `terminal(background=true)` and a notify pattern. Never use `&` in the foreground.
 
 ## Locked decisions
@@ -224,6 +251,8 @@ Closed 27 Nov 2026 by the owner's decision. Not to be worked on unless the owner
 - Stop-loss rows in `stop_rules` are read-only history from before 25 Nov 2026.
 - Stop protection is shown on the Positions card only (not on Orders).
 - Watchlist footer shows 'As of' the newest trade time of the list (decided 28 Nov). No time under any card.
+- Average fill price: computed by the backend on read from `executions` (no stored column). 2 decimals, half-up,
+  partial fills included, string in the JSON. Owner decision, 4 Dec 2026.
 - Package id `in.paresh.leap_ui` stays (changing it would reset the install and its stored token).
 
 ## Out of scope
