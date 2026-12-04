@@ -36,6 +36,7 @@ Owner asked for VM health checks, removal of the algo watchdog, a reboot test, E
 
 **Left open:**
 - Pushed to origin/main (`7b92222`) and committed as three commits: `ebcf099` backend, `7b29ab6` app, `7b92222` docs.
+- Hindsight (4 Dec): three decisions saved (watchdog removal, avg-fill on read, EOD batching and sleep). The 23 Nov restart plan was retired. The daemon needed a restart under the openai<3 pin; the log showed the failed start and the working one.
 - Test-trade cleanup: 5 PENDING test trades (no executions) deleted from the VM DB, backup taken first.
 - Recording cap (3 GB) check after 25 Dec. Swapfile removal review about 11 Dec.
 - Phase 2 and open items are in the Chat 12 next-steps list; the owner will decide order later.
