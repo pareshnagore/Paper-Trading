@@ -149,6 +149,20 @@ void main() {
 }
 
 void orderDetailTests() {
+  test('order list and detail carry the backend avg_fill_price as a string', () async {
+    final api = _api((req) => http.Response(
+        jsonEncode(req.url.path == '/orders'
+            ? [{'id': 'or_3', 'status': 'PARTIALLY_FILLED', 'filled_qty': 50, 'qty': 100,
+                'avg_fill_price': '1400.80'}]
+            : {'order_id': 'or_3', 'avg_fill_price': null, 'fills': []}),
+        200), []);
+    final rows = await api.orders(portfolioId: 'pf_1');
+    expect(rows.single['avg_fill_price'], '1400.80');
+    expect(rows.single['filled_qty'], 50);
+    final d = await api.orderDetail('or_3');
+    expect(d['avg_fill_price'], isNull);
+  });
+
   test('order detail returns executions with their prices', () async {
     final log = <http.Request>[];
     final api = _api((_) => http.Response(

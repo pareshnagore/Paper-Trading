@@ -7,7 +7,7 @@ import 'theme.dart';
 
 /// Orders with three tabs: Open (active), Filled, and Cancelled (cancelled, rejected, expired).
 ///
-/// Filled cards show the average fill price at the top right and the fill date below.
+/// Filled and partly filled cards show the average fill price (from the backend) at the top right.
 /// Edit reopens the full order screen while the order is unfilled; Cancel is available on
 /// active orders.
 class OrdersPage extends StatefulWidget {
@@ -49,19 +49,6 @@ class _OrdersPageState extends State<OrdersPage> with SingleTickerProviderStateM
           all.add({...o, 'portfolio': o['portfolio'] ?? p['name']});
         }
       }
-      // The list has no fill prices. Fetch each filled order's executions for its average.
-      await Future.wait([
-        for (final o in all)
-          if (o['status'] == 'FILLED')
-            () async {
-              try {
-                final d = await widget.api.orderDetail(o['id'] as String);
-                o['avg_fill_price'] = _avgFillPrice(d['fills'] as List?);
-              } catch (_) {
-                // Leave it unset: the card falls back to the status label.
-              }
-            }(),
-      ]);
       all.sort((a, b) => (b['created_at_ms'] as int).compareTo(a['created_at_ms'] as int));
       _orders = all;
       _error = null;
@@ -70,22 +57,6 @@ class _OrdersPageState extends State<OrdersPage> with SingleTickerProviderStateM
     } finally {
       if (mounted) setState(() => _loading = false);
     }
-  }
-
-  /// Average fill price over all executions, weighted by quantity. One fill is shown exactly
-  /// as the backend sent it; several fills are averaged and shown to 2 decimals.
-  static String? _avgFillPrice(List? fills) {
-    if (fills == null || fills.isEmpty) return null;
-    if (fills.length == 1) return '${(fills.first as Map)['price']}';
-    var cost = 0.0;
-    var qty = 0;
-    for (final f in fills) {
-      final m = f as Map;
-      final q = m['qty'] as int;
-      cost += double.parse('${m['price']}') * q;
-      qty += q;
-    }
-    return qty == 0 ? null : (cost / qty).toStringAsFixed(2);
   }
 
   List<Map<String, dynamic>> get _open =>
@@ -393,7 +364,7 @@ class _OrderCard extends StatelessWidget {
                           child: Text(symbol,
                               style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                         ),
-                        if (status == 'FILLED' && o['avg_fill_price'] != null)
+                        if (o['avg_fill_price'] != null)
                           TagChip(
                             label: '₹${o['avg_fill_price']}',
                             color: sideColor,
