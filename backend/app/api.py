@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal
 
@@ -850,6 +850,22 @@ def match_instrument(instrument_key: str, snap: DepthSnapshot) -> dict:
         c.close()
 
 
+def _avg_fill_price(rows) -> str | None:
+    """Quantity-weighted average of execution prices, 2 decimals, as a string.
+
+    Computed in Decimal: executions.price is TEXT, and a SQL AVG would go through float.
+    Partial fills count too; the average is over the quantity filled so far.
+    """
+    total_qty = 0
+    notional = Decimal("0")
+    for price, qty in rows:
+        notional += Decimal(price) * qty
+        total_qty += qty
+    if total_qty == 0:
+        return None
+    return str((notional / total_qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 @app.get("/orders/{order_id}")
 def get_order(order_id: str) -> dict:
     c = _conn()
@@ -863,8 +879,9 @@ def get_order(order_id: str) -> dict:
                           "WHERE order_id=? ORDER BY id", (order_id,)).fetchall()
         return {"order_id": o[0], "trade_id": o[1], "side": o[2], "order_type": o[3],
                 "qty": o[4], "limit_price": o[5], "status": o[6], "filled_qty": o[7],
-                "reason": o[8], "validity": o[9], "trigger_price": o[10], "fills": [dict(price=p, qty=q, level=l, snapshot_id=s)
-                                          for p, q, l, s in fills]}
+                "reason": o[8], "validity": o[9], "trigger_price": o[10],
+                "avg_fill_price": _avg_fill_price([(p, q) for p, q, _l, _s in fills]),
+                "fills": [dict(price=p, qty=q, level=l, snapshot_id=s) for p, q, l, s in fills]}
     finally:
         c.close()
 
@@ -890,7 +907,18 @@ def list_orders(portfolio_id: str | None = None, trade_id: str | None = None) ->
         else:
             rows = c.execute(cols + "WHERE t.portfolio_id = ? ORDER BY o.created_at_ms DESC",
                              (portfolio_id,)).fetchall()
-        return [dict(r) for r in rows]
+        out = [dict(r) for r in rows]
+        # One query for every fill price in the list, grouped by order (no per-order queries).
+        by_order: dict[str, list] = {}
+        if out:
+            ids = [r["id"] for r in out]
+            marks = ",".join("?" * len(ids))
+            for oid, price, qty in c.execute(
+                    f"SELECT order_id, price, qty FROM executions WHERE order_id IN ({marks})", ids):
+                by_order.setdefault(oid, []).append((price, qty))
+        for r in out:
+            r["avg_fill_price"] = _avg_fill_price(by_order.get(r["id"], []))
+        return out
     finally:
         c.close()
 
