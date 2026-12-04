@@ -35,8 +35,10 @@ Owner asked for VM health checks, removal of the algo watchdog, a reboot test, E
 - A restart on a trading day does not skip the 16:30 run if it happens before 16:30. The scheduler waits for the next 16:30 on a trading day. My earlier note said otherwise; corrected in STATUS.md.
 
 **Left open:**
-- Commit the avg-fill change (backend, app, tests, docs) when the owner asks.
+- Pushed to origin/main (`7b92222`) and committed as three commits: `ebcf099` backend, `7b29ab6` app, `7b92222` docs.
+- Test-trade cleanup: 5 PENDING test trades (no executions) deleted from the VM DB, backup taken first.
 - Recording cap (3 GB) check after 25 Dec. Swapfile removal review about 11 Dec.
+- Phase 2 and open items are in the Chat 12 next-steps list; the owner will decide order later.
 
 
 ## Paper-trading session, 1–3 Dec 2026 (Chat 11: VM goes live, trigger fix, Nifty 500 equity batching)

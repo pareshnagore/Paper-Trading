@@ -38,6 +38,8 @@ STATUS.bak-*.md files; do not work from them.
 ## Done (built and verified)
 
 ### VM checks (4 Dec 2026)
+- Test-trade cleanup 4 Dec: 5 PENDING test trades with no executions deleted from `paper.db` (backup
+  `data/backup/paper-before-test-trade-cleanup-20261204.db`). Left: 7 CLOSED, 1 OPEN (the 20-share test position, kept for testing).
 - VM reboot test 4 Dec 13:08:47 IST (`shutdown -r`, owner's go-ahead). Back up 13:10:13 (about 90 s). `leap`,
   `upstox-webhook`, `tailscaled`, `cron`, `leap-memlog.timer` all active and enabled. Feed live (`feed_stale` false).
   Swappiness 10 persisted. Memory logger writing again. Reboot survival: verified.
