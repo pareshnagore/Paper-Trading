@@ -207,6 +207,13 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - Recording cap (3 GB): check after 25 Dec.
 
 ## Operations notes
+- Algo HTTP handling (5 Dec): both jobs retry 429 and 5xx with backoff (2, 4, 8, 16 s; Retry-After honoured, max 60 s),
+  never 400. Each call has a 5 s connect and 20 s read timeout, so a hung call fails one instrument, not the run.
+  Each run ends with one `RUN SUMMARY` line (start, end, duration, counts, retries). Helper: `ingestion/http_retry.py`.
+  Backups on the VM: `~/eod_equity.pre-retry-20261205.py`, `~/minute_ohlc_job.pre-retry-20261205.py`.
+  4 Dec: no 429 and no 5xx in either job. 2 Dec: the 429s are from an old June run, not current.
+- Algo cron runs on weekends. On 5 Dec (Saturday) the EOD job hung for about 25 minutes (no socket progress) and
+  was stopped; nothing was written. Open decision for algo's owner: skip non-trading days in the cron jobs.
 - Algo EOD equity: 679 instruments return no candles on each run (3 Dec: 536 BSE_EQ, 143 NSE_EQ). Owner's decision
   (4 Dec): no fix pattern, no instrument filtering. Batching is deployed in algo's `eod_equity.py` (BATCH_SIZE 250),
   previous version kept as `eod_equity_v1.py`. Sleep stays 0.5 s (owner, 4 Dec): the Upstox limit is 500 per minute,

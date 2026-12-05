@@ -4,6 +4,27 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ---
 
+## Paper-trading session, 5 Dec 2026 (algo HTTP retry and timeouts; 4 Dec EOD check)
+
+**4 Dec EOD and minute runs (checked, 4 Dec logs only):**
+- EOD equity used the new batching: 25 batches, all loaded, `completed` line present. 703 instruments with no candles, the same known set as earlier. 0 HTTP 429, 0 HTTP 5xx, 0 exceptions.
+- Minute job: index and equity both completed. 0 HTTP 429, 0 other error codes, 0 `Error in` lines.
+- Start of the 4 Dec EOD was 17:35:01 (cron). Its end is not recorded in the log, so its duration is unknown. The new `RUN SUMMARY` line records it from now on.
+- Leap's own 16:30 EOD on 4 Dec ran and saved 21 of 21 instruments.
+
+**5 Dec EOD (Saturday) hung and was stopped:**
+- The job made Upstox calls for every instrument and got no candles. The intraday endpoint returns nothing on a non-trading day.
+- It then stalled on one socket for about 25 minutes with no output. The job had no request timeout. Stopped with SIGTERM at 18:03. No rows were written for 5 Dec.
+
+**Changes (algo's project, deployed to the VM 18:03):**
+- New `ingestion/http_retry.py`: retries 429 and 5xx with backoff (2, 4, 8, 16 s), honours Retry-After (max 60 s), never retries 400. Offline tests cover the cases (`test_http_retry.py`, all pass).
+- `eod_equity.py` and `minute_ohlc_job.py` call through the retry helper with a 5 s connect and 20 s read timeout. Each run ends with one `RUN SUMMARY` line.
+- One real call on the VM through the new path returned without error. Backups: `~/eod_equity.pre-retry-20261205.py`, `~/minute_ohlc_job.pre-retry-20261205.py`.
+
+**Not done:**
+- No change to cron. Weekend runs still happen. Open decision for algo's owner: skip non-trading days.
+- The new retry path has not yet run on a trading day. The first real check is the Monday 6 Dec 17:35 EOD run.
+
 ## Paper-trading session, 4 Dec 2026 (Chat 12: VM ops, algo EOD batching, avg fill price on backend)
 
 Owner asked for VM health checks, removal of the algo watchdog, a reboot test, EOD batching and a shorter sleep, and the average fill price moved to the backend.
