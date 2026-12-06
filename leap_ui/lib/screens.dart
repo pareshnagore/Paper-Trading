@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'order_sheet.dart' show kPortfolios;
 
 String _money(String? v) {
   if (v == null) return '—';
@@ -272,7 +273,7 @@ class _TradePageState extends State<TradePage> {
         DropdownButtonFormField<String>(
           initialValue: _portfolio,
           decoration: const InputDecoration(labelText: 'Portfolio'),
-          items: const ['Momentum', 'Value', 'Swing']
+          items: kPortfolios
               .map((p) => DropdownMenuItem(value: p, child: Text(p)))
               .toList(),
           onChanged: (v) => setState(() => _portfolio = v!),

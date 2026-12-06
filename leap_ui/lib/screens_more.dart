@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'order_sheet.dart' show kPortfolios;
 /// Shared "load then show" helper. Each page calls _load(); the build method renders
 /// the loading, error and empty states consistently.
 Widget loadingOr({
@@ -229,7 +230,7 @@ class _JournalPageState extends State<JournalPage> {
           DropdownButtonFormField<String>(
             initialValue: _portfolio,
             decoration: const InputDecoration(labelText: 'Portfolio'),
-            items: const ['Momentum', 'Value', 'Swing']
+            items: kPortfolios
                 .map((p) => DropdownMenuItem(value: p, child: Text(p)))
                 .toList(),
             onChanged: (v) {
@@ -357,6 +358,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
               child: ListTile(
                 title: Text('${r['name']}'),
                 subtitle: Text('equity ${r['equity']}  cash ${r['cash']}\n'
+                    'realised ${r['realised_gross'] ?? '—'}  (gross)\n'
                     'open risk ${r['open_risk']} (${r['open_risk_pct'] ?? '—'})'),
                 isThreeLine: true,
               ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'order_sheet.dart' show kPortfolios;
 import 'theme.dart';
 
 /// Portfolios: one card per portfolio with capital in use, total capital, return/ROI and the
@@ -14,10 +15,13 @@ class PortfoliosPage extends StatefulWidget {
 }
 
 class _PortfoliosPageState extends State<PortfoliosPage> {
-  static const _order = ['Momentum', 'Value', 'Swing'];
+  static const _order = kPortfolios;
   final Map<String, Map<String, dynamic>> _summaries = {};
   String? _error;
   bool _loading = true;
+
+  /// Every portfolio the backend returned, in a stable order (unknown names last).
+  List<String> get _names => [..._order, ..._summaries.keys.where((n) => !_order.contains(n))];
 
   @override
   void initState() {
@@ -60,7 +64,7 @@ class _PortfoliosPageState extends State<PortfoliosPage> {
           if (_loading && _summaries.isEmpty)
             const Padding(
                 padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-          for (final name in _order)
+          for (final name in _names)
             if (_summaries[name] != null)
               _PortfolioCard(name: name, s: _summaries[name]!),
         ],

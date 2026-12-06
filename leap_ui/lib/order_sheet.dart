@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 
-const kPortfolios = ['Momentum', 'Value', 'Swing'];
+const kPortfolios = ['Momentum', 'Value', 'Swing', 'Volume'];
 
 /// One order-entry screen for both placing and editing.
 ///
@@ -46,9 +46,21 @@ class _OrderSheetState extends State<OrderSheet> {
       text: widget.editOrder?['trigger_price']?.toString() ?? '');
   final _stop = TextEditingController();
   final _thesis = TextEditingController();
+  /// The trade's protection as the backend reports it: an order, a pending stop, or null.
+  /// Shown (and changeable) while editing an unfilled buy, so protection set before the fill is
+  /// visible instead of hidden in the database.
+  Map<String, dynamic>? _tradeStop;
+
+  Map<String, dynamic>? _initialStop() {
+    final s = widget.editOrder?['stop'];
+    return s is Map ? Map<String, dynamic>.from(s) : null;
+  }
   String? _ltp;
   /// Free cash (cash minus reserved) of the selected portfolio, from the portfolio readout.
   double? _freeCash;
+  /// Slot usage of the selected portfolio, when it has a cap (Volume). Null limit = no cap.
+  int? _slotsUsed;
+  int? _slotsLimit;
   String? _message;
   bool _ok = false;
   bool _busy = false;
@@ -63,6 +75,7 @@ class _OrderSheetState extends State<OrderSheet> {
   @override
   void initState() {
     super.initState();
+    _tradeStop = _initialStop();
     if (!_isEdit) _loadLtp();
     _loadFunds();
   }
@@ -75,6 +88,8 @@ class _OrderSheetState extends State<OrderSheet> {
       if (match.isEmpty) return;
       final r = await widget.api.readout(match.first['id'] as String);
       _freeCash = double.tryParse('${r['free_cash']}');
+      _slotsUsed = r['slots_used'] as int?;
+      _slotsLimit = r['slots_limit'] as int?;
       if (mounted) setState(() {});
     } on ApiException {
       // Funds line is informational; placing still checks cash on the backend.
@@ -154,7 +169,12 @@ class _OrderSheetState extends State<OrderSheet> {
     return l != null && t != null && t > 0 && l >= t;
   }
 
-  bool get _canSubmit => !_busy && _triggerValid;
+  bool get _canSubmit => !_busy && _triggerValid && !_slotsFull;
+
+  /// A new buy that would open a position beyond the portfolio's cap. The backend refuses the same
+  /// combination, so the button being disabled never hides a rule the API would allow.
+  bool get _slotsFull =>
+      _side == 'BUY' && !_isEdit && _slotsLimit != null && (_slotsUsed ?? 0) >= _slotsLimit!;
 
   Future<void> _submit() async {
     final qty = int.tryParse(_qty.text.trim());
@@ -241,6 +261,153 @@ class _OrderSheetState extends State<OrderSheet> {
     );
     _ok = true;
     _message = 'Order $id updated.';
+  }
+
+  static const _stopKinds = [
+    ('INTRADAY_HARD', 'Instant (LTP)'),
+    ('CANDLE15_CLOSE', '15-min candle close'),
+    ('DAILY_CLOSE', 'EOD close'),
+  ];
+
+  String _stopKindLabel(String? kind) {
+    for (final k in _stopKinds) {
+      if (k.$1 == kind) return k.$2;
+    }
+    return kind ?? '—';
+  }
+
+  /// Price this order would fill at, for validating a stop set before the entry fills.
+  String? get _plannedEntryForStop {
+    final t = _type == 'TRIGGER' ? _trigger.text.trim() : _limit.text.trim();
+    return t.isEmpty ? null : t;
+  }
+
+  /// Set or change the trade's protection from the order sheet. Before the fill the backend keeps
+  /// it as a pending stop; after it, this replaces the stop-loss sell.
+  Future<void> _editStop() async {
+    final cur = _tradeStop;
+    final picked = await showDialog<(String, String)>(
+      context: context,
+      builder: (ctx) {
+        var kind = (cur?['sl_kind'] as String?) ?? 'INTRADAY_HARD';
+        var price = cur?['trigger_price']?.toString() ?? '';
+        String? error;
+        return StatefulBuilder(builder: (ctx, setLocal) {
+          return AlertDialog(
+            title: const Text('Stop-loss'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              DropdownButtonFormField<String>(
+                initialValue: kind,
+                decoration: const InputDecoration(labelText: 'Rule'),
+                items: [
+                  for (final k in _stopKinds)
+                    DropdownMenuItem(value: k.$1, child: Text(k.$2)),
+                ],
+                onChanged: (v) => setLocal(() => kind = v ?? kind),
+              ),
+              TextFormField(
+                initialValue: price,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Stop price'),
+                onChanged: (v) => setLocal(() => price = v),
+              ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(error!,
+                      style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.error)),
+                ),
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () {
+                  final p = price.trim();
+                  if (p.isEmpty || (double.tryParse(p) ?? 0) <= 0) {
+                    setLocal(() => error = 'Enter a stop price above zero.');
+                    return;
+                  }
+                  Navigator.of(ctx).pop((kind, p));
+                },
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        });
+      },
+    );
+    if (picked == null || !mounted) return;
+    final (kind, price) = picked;
+    try {
+      final res = await widget.api.setStop(
+        tradeId: widget.editOrder!['trade_id'] as String,
+        kind: kind,
+        stopPrice: price,
+        plannedEntry: _plannedEntryForStop,
+      );
+      setState(() {
+        _tradeStop = res;
+        _ok = true;
+        _message = 'Stop set at $price.';
+      });
+    } on ApiException catch (e) {
+      setState(() {
+        _ok = false;
+        _message = e.message;
+      });
+    }
+  }
+
+  Widget _slotsLine(BuildContext context) {
+    if (_slotsLimit == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final full = _slotsFull;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Text(
+        full
+            ? '$_portfolio is full: ${_slotsUsed ?? 0} of $_slotsLimit positions. '
+                'Exit one to open another.'
+            : 'Slots in $_portfolio: ${_slotsUsed ?? 0} of $_slotsLimit',
+        style: TextStyle(fontSize: 12, color: full ? scheme.error : scheme.onSurfaceVariant),
+      ),
+    );
+  }
+
+  Widget _protectionCard(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final s = _tradeStop;
+    final price = s?['trigger_price']?.toString();
+    final detail = s == null
+        ? 'Held as a pending stop until the buy fills, then a stop-loss sell.'
+        : s['state'] == 'PENDING_ENTRY'
+            ? 'Arms when the buy fills.'
+            : s['fired'] == true
+                ? 'Fired and selling.'
+                : 'Waiting for the price to reach it.';
+    return Card(
+      margin: const EdgeInsets.only(top: 16),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Expanded(
+                child: Text('Protection', style: TextStyle(fontWeight: FontWeight.w700))),
+            TextButton.icon(
+              onPressed: _busy ? null : _editStop,
+              icon: Icon(s == null ? Icons.add : Icons.edit, size: 16),
+              label: Text(s == null ? 'Set stop' : 'Change'),
+            ),
+          ]),
+          Text(
+            s == null ? 'No stop set' : '${_stopKindLabel(s['sl_kind'] as String?)} · ₹${price ?? '—'}',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 2),
+          Text(detail, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+        ]),
+      ),
+    );
   }
 
   /// The instrument key is needed for trade creation. The watchlist API already resolved it.
@@ -338,6 +505,8 @@ class _OrderSheetState extends State<OrderSheet> {
                 decoration: const InputDecoration(labelText: 'Thesis (optional)'),
               ),
             _fundsLine(context),
+            _slotsLine(context),
+            if (_isEdit && isBuy) _protectionCard(context),
             if (_type == 'TRIGGER' && !_triggerValid)
               Padding(
                 padding: const EdgeInsets.only(top: 8),

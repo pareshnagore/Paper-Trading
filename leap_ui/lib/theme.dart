@@ -13,11 +13,13 @@ class Brand {
   static const momentum = Color(0xFF7C3AED);
   static const value = Color(0xFF0D9488);
   static const swing = Color(0xFFEA580C);
+  static const volume = Color(0xFF0284C7);
 
   static Color portfolio(String name) => switch (name) {
         'Momentum' => momentum,
         'Value' => value,
         'Swing' => swing,
+        'Volume' => volume,
         _ => const Color(0xFF475569),
       };
 

@@ -7,7 +7,7 @@ import 'order_sheet.dart';
 import 'theme.dart';
 
 /// Watchlist names are fixed for v1. They must match the backend's WATCHLIST_NAMES.
-const kWatchNames = ['Momentum', 'Value', 'Swing'];
+const kWatchNames = ['Momentum', 'Value', 'Swing', 'Volume'];
 
 /// Auto-refresh interval for prices while the watchlist is on screen. Upstox LTP is pulled, so
 /// 5 s keeps the phone's load and the API calls modest.

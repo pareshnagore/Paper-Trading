@@ -173,11 +173,13 @@ class Api {
     required String kind,
     required String stopPrice,
     int? qty,
+    String? plannedEntry,
   }) async =>
       Map<String, dynamic>.from(await _post('/trades/$tradeId/stops', {
         'kind': kind,
         'stop_price': stopPrice,
         'qty': ?qty,
+        'planned_entry': ?plannedEntry,
       }));
 
 

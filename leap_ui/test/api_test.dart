@@ -135,6 +135,16 @@ void main() {
     expect(jsonDecode(log.single.body), {'kind': 'DAILY_CLOSE', 'stop_price': '1380', 'qty': 60});
   });
 
+  test('a stop set before the fill sends the planned entry', () async {
+    final log = <http.Request>[];
+    final api = _api((_) => http.Response(jsonEncode({'state': 'PENDING_ENTRY'}), 200), log);
+    final r = await api.setStop(tradeId: 'tr_1', kind: 'INTRADAY_HARD', stopPrice: '1300',
+        plannedEntry: '1400');
+    expect(r['state'], 'PENDING_ENTRY');
+    expect(jsonDecode(log.single.body),
+        {'kind': 'INTRADAY_HARD', 'stop_price': '1300', 'planned_entry': '1400'});
+  });
+
   test('trigger sends trigger_price and limit to the trigger route', () async {
     final log = <http.Request>[];
     final api = _api((_) => http.Response(jsonEncode({'order_id': 'or_t', 'status': 'WAITING_TRIGGER',

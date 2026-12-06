@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'exit_ticket.dart';
+import 'order_sheet.dart' show kPortfolios;
 import 'theme.dart';
 
 /// Positions grouped by portfolio. One scroll: a section per portfolio that holds positions.
@@ -15,7 +16,10 @@ class PositionsPage extends StatefulWidget {
 }
 
 class _PositionsPageState extends State<PositionsPage> {
-  static const _order = ['Momentum', 'Value', 'Swing'];
+  static const _order = kPortfolios;
+
+  /// Every portfolio the backend returned, in a stable order (unknown names last).
+  List<String> get _names => [..._order, ..._readouts.keys.where((n) => !_order.contains(n))];
   final Map<String, Map<String, dynamic>> _readouts = {};
   final List<Map<String, dynamic>> _closed = [];
   bool _showClosed = false;
@@ -79,7 +83,7 @@ class _PositionsPageState extends State<PositionsPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final sections = <Widget>[];
-    for (final name in _order) {
+    for (final name in _names) {
       final r = _readouts[name];
       if (r == null) continue;
       final positions = [for (final p in (r['positions'] as List? ?? const [])) Map<String, dynamic>.from(p as Map)];
