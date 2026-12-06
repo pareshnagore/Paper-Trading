@@ -39,6 +39,8 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     _migrate_portfolio_max_positions(conn)
     _ensure_sl_index(conn)
     _migrate_trade_status(conn)
+    from app.store import charges as charge_store
+    charge_store.backfill(conn)
     return conn
 
 
@@ -513,6 +515,9 @@ def apply_snapshot(conn, order_id: str, snapshot: DepthSnapshot) -> dict:
                f"qty={result.filled_qty} status={status} reason={reason}")
         if result.fills:
             sync_trade(conn, order["trade_id"])
+            # Charges commit with the fill: cash can never reflect a fill without its charges.
+            from app.store import charges as charge_store
+            charge_store.record_for_trade(conn, order["trade_id"])
         if side is Side.BUY and result.filled_qty > 0:
             # First buy fill opens the position: a pending stop becomes a stop-loss sell now.
             from app.store import sell_legs

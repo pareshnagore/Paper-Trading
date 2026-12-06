@@ -45,9 +45,11 @@ def test_cash_starts_at_capital(conn, pf):
 def test_buy_fill_reduces_cash_by_notional(conn, pf, trade):
     oid = st.place_order(conn, trade, Side.BUY, OrderType.MARKET, 100, None)
     st.apply_snapshot(conn, oid, RELIANCE_1442)
-    fills = conn.execute("SELECT price, qty FROM executions WHERE order_id=?", (oid,)).fetchall()
+    fills = conn.execute("SELECT price, qty FROM executions WHERE order_id=? AND side='BUY'", (oid,)).fetchall()
     notional = sum(D(p) * q for p, q in fills)
-    assert L.portfolio_cash(conn, pf) == D("500000") - notional
+    charged = sum(D(a) for (a,) in conn.execute("SELECT amount FROM charges WHERE portfolio_id=?", (pf,)))
+    assert charged > 0
+    assert L.portfolio_cash(conn, pf) == D("500000") - notional - charged
 
 
 def test_position_and_average_cost_after_buy(conn, trade):
@@ -62,15 +64,21 @@ def test_sell_reduces_position_and_restores_cash(conn, pf, trade):
     b = st.place_order(conn, trade, Side.BUY, OrderType.MARKET, 100, None)
     st.apply_snapshot(conn, b, RELIANCE_1442)
     cash_after_buy = L.portfolio_cash(conn, pf)
+    charged_before = sum(D(a) for (a,) in conn.execute(
+        "SELECT amount FROM charges WHERE portfolio_id=?", (pf,)))
     # sell 100 into the bids
     L.check_can_place(conn, trade, Side.SELL, OrderType.MARKET, 100, None)
     s = st.place_order(conn, trade, Side.SELL, OrderType.MARKET, 100, None)
     st.apply_snapshot(conn, s, RELIANCE_1442)
     assert L.position(conn, trade)[0] == 0
     # Round trip at 100 qty: cash moves by bid notional minus ask notional, i.e. the spread paid.
-    buy_fills = conn.execute("SELECT price, qty FROM executions WHERE order_id=?", (b,)).fetchall()
-    sell_fills = conn.execute("SELECT price, qty FROM executions WHERE order_id=?", (s,)).fetchall()
-    expected = cash_after_buy + sum(D(p) * q for p, q in sell_fills)
+    buy_fills = conn.execute("SELECT price, qty FROM executions WHERE order_id=? AND side='BUY'", (b,)).fetchall()
+    sell_fills = conn.execute("SELECT price, qty FROM executions WHERE order_id=? AND side='SELL'", (s,)).fetchall()
+    # The sell leg carries its own charges plus the buy-side STT and stamp the exit settles.
+    charged_now = sum(D(a) for (a,) in conn.execute(
+        "SELECT amount FROM charges WHERE portfolio_id=?", (pf,))) - charged_before
+    assert charged_now > 0
+    expected = cash_after_buy + sum(D(p) * q for p, q in sell_fills) - charged_now
     assert L.portfolio_cash(conn, pf) == expected
     assert sum(D(p) * q for p, q in sell_fills) < sum(D(p) * q for p, q in buy_fills)
 

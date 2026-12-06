@@ -42,9 +42,13 @@ from app.engine import stops as sp
 from app.engine.stop_wiring import StopWiring
 from app.store import sell_legs
 from app.eod.scheduler import EodScheduler
+from app.store import charges as charge_store
 from app.store import cutoff
 from app.store import ledger
 from app.store import store as st
+
+D = Decimal
+D0 = Decimal("0")
 
 DEFAULT_DB = Path(__file__).resolve().parents[2] / "data" / "paper.db"
 EOD_DB = Path(__file__).resolve().parents[2] / "data" / "eod.db"
@@ -318,6 +322,7 @@ def list_portfolios() -> list[dict]:
             cash = ledger.portfolio_cash(c, pid)
             out.append({"id": pid, "name": name, "initial_capital": cap,
                         "cash": str(cash), "reserved_cash": str(ledger.reserved_cash(c, pid)),
+                        "charges": str(charge_store.total(c, pid)),
                         "max_positions": mx})
         return out
     finally:
@@ -374,8 +379,10 @@ def _marks_for(conn, portfolio_id: str) -> dict:
 def portfolio_summary(portfolio_id: str) -> dict:
     """Capital in use, total capital, return and ROI, and position count for one portfolio.
 
-    All figures are gross (charges excluded, v1). Return needs a fresh mark for every open
-    position; if one is missing, return and ROI are null, never valued at cost.
+    Return is net: `total_pnl_net` is equity minus the opening capital, so every charge the broker
+    took is already out of it. It needs a fresh mark for every open position; if one is missing,
+    return and ROI are null, never valued at cost. `charges_pending` is what the open positions
+    will still pay on their exit (STT and stamp duty are charged when the shares are sold).
     """
     c = _conn()
     try:
@@ -394,14 +401,13 @@ def portfolio_summary(portfolio_id: str) -> dict:
         cash = Decimal(r["cash"])
         equity = Decimal(r["equity"])
         unvalued = bool(r["unvalued_trades"])
-        # realised: sells net of their cost, from executions (gross)
-        realised = Decimal(0)
-        for (tid,) in c.execute("SELECT id FROM trades WHERE portfolio_id = ?", (portfolio_id,)):
-            realised += Decimal(c.execute(
-                "SELECT COALESCE(realized_gross, '0') FROM trades WHERE id = ?", (tid,)).fetchone()[0])
-        unrealised = None if unvalued else equity - cash - cost_basis
-        total_pnl = None if unrealised is None else realised + unrealised
-        roi = None if total_pnl is None or initial == 0 else (total_pnl / initial * 100)
+        realised_gross = Decimal(r["realised_gross"])
+        realised_net = Decimal(r["realised_net"])
+        market_value = equity - cash
+        # Net is the account's own arithmetic: what is left, less what was put in.
+        total_net = equity - initial
+        total_gross = realised_gross + (market_value - cost_basis)
+        roi = None if unvalued or initial == 0 else (total_net / initial * 100)
         return {
             "portfolio_id": portfolio_id,
             "name": row[0],
@@ -410,12 +416,16 @@ def portfolio_summary(portfolio_id: str) -> dict:
             "used_capital": str(cost_basis),
             "equity": str(equity),
             "positions": len(r["positions"]),
-            "realised_gross": str(realised),
-            "unrealised_gross": None if unrealised is None else str(unrealised),
-            "total_pnl_gross": None if total_pnl is None else str(total_pnl),
-            "roi_pct": None if roi is None else str(roi.quantize(Decimal("0.01"))),
+            "charges_total": r["charges_total"],
+            "charges_pending": r["charges_pending"],
+            "realised_net": str(realised_net),
+            "realised_gross": str(realised_gross),
+            "unrealised_net": None if unvalued else str(total_net - realised_net),
+            "total_pnl_net": None if unvalued else str(total_net),
+            "total_pnl_gross": None if unvalued else str(total_gross),
+            "roi_pct": None if roi is None else str(roi.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
             "unvalued": unvalued,
-            "basis": "gross, charges excluded (v1)",
+            "basis": "net of Upstox charges",
         }
     finally:
         c.close()
@@ -487,10 +497,16 @@ def get_trade(trade_id: str) -> dict:
         if t is None:
             raise HTTPException(404, "unknown trade")
         qty, avg = ledger.position(c, trade_id)
+        charges = charge_store.trade_charges(c, trade_id)
+        gross_row = c.execute("SELECT realized_gross FROM trades WHERE id=?", (trade_id,)).fetchone()
+        gross = Decimal(gross_row[0]) if gross_row is not None and gross_row[0] is not None else D0
         return {"trade_id": t[0], "portfolio_id": t[1], "instrument_key": t[2],
                 "status": t[3], "open_qty": qty,
                 "avg_cost": None if avg is None else str(avg),
                 "reserved_sell_qty": ledger.reserved_qty(c, trade_id),
+                "realised_gross": str(gross),
+                "charges": str(charges),
+                "realised_net": str((gross - charges).quantize(D("0.01"), rounding=ROUND_HALF_UP)),
                 "stop": sell_legs.current_stop(c, trade_id)}
     finally:
         c.close()
@@ -1086,8 +1102,11 @@ def list_trades(portfolio_id: str) -> list[dict]:
                          "WHERE t.portfolio_id = ? ORDER BY t.created_at_ms DESC",
                          (portfolio_id,)).fetchall()
         out = []
+        charges_by_trade = charge_store.by_trade(c, portfolio_id)
         for r in rows:
             qty, avg = ledger.position(c, r["id"])
+            charges = charges_by_trade.get(r["id"], D0)
+            gross = Decimal(r["realized_gross"]) if r["realized_gross"] is not None else D0
             opened = c.execute("SELECT MIN(created_at_ms) FROM executions WHERE trade_id = ? "
                                "AND side = 'BUY'", (r["id"],)).fetchone()[0]
             # Exit method: a fired stop-loss sell, or a manual sell (limit, market or exit-all).
@@ -1101,10 +1120,64 @@ def list_trades(portfolio_id: str) -> list[dict]:
                         "symbol": r["symbol"], "thesis": r["thesis"], "status": r["status"],
                         "open_qty": qty, "avg_cost": None if avg is None else str(avg),
                         "realised_gross": r["realized_gross"], "opened_at_ms": opened,
+                        "charges": str(charges.quantize(D("0.01"), rounding=ROUND_HALF_UP)),
+                        "realised_net": str((gross - charges).quantize(D("0.01"), rounding=ROUND_HALF_UP)),
                         "closed_at_ms": r["closed_at_ms"], "exit_how": exit_how})
         # Newest exit first; trades still open have no exit date and sort after the closed ones.
         out.sort(key=lambda x: (x["closed_at_ms"] is None, -(x["closed_at_ms"] or 0)))
         return out
+    finally:
+        c.close()
+
+
+@app.get("/ledger")
+def cash_ledger(portfolio_id: str, limit: int = 100) -> dict:
+    """Every event that moved portfolio cash, oldest first, with a running balance.
+
+    Three sources, all append-only: the opening capital, executions (fills), and charges (one row
+    per component, which is where the breakup lives). The balance is computed over every row and
+    the response carries the newest `limit` rows, so a long history still ties to `cash`.
+    """
+    c = _conn()
+    try:
+        pf = c.execute("SELECT name, initial_capital, created_at_ms FROM portfolios WHERE id = ?",
+                       (portfolio_id,)).fetchone()
+        if pf is None:
+            raise HTTPException(404, "unknown portfolio")
+        rows = [{"ts_ms": pf[2], "kind": "CAPITAL", "component": None, "trade_id": None,
+                 "symbol": None, "detail": "opening capital", "amount": str(Decimal(pf[1]))}]
+        for side, price, qty, ts, tid, sym in c.execute(
+                "SELECT e.side, e.price, e.qty, e.created_at_ms, e.trade_id, "
+                "COALESCE(i.symbol, t.instrument_key) FROM executions e "
+                "JOIN trades t ON t.id = e.trade_id "
+                "LEFT JOIN instruments i ON i.instrument_key = t.instrument_key "
+                "WHERE t.portfolio_id = ?", (portfolio_id,)):
+            value = Decimal(price) * qty
+            rows.append({"ts_ms": ts, "kind": side, "component": None, "trade_id": tid,
+                         "symbol": sym, "detail": f"{qty} @ {price}",
+                         "amount": str(-value if side == "BUY" else value)})
+        for ts, kind, amount, basis, tid, sym in c.execute(
+                "SELECT ch.created_at_ms, ch.kind, ch.amount, ch.basis, ch.trade_id, "
+                "COALESCE(i.symbol, ch.instrument_key) FROM charges ch "
+                "LEFT JOIN instruments i ON i.instrument_key = ch.instrument_key "
+                "WHERE ch.portfolio_id = ?", (portfolio_id,)):
+            rows.append({"ts_ms": ts, "kind": "CHARGE", "component": kind, "trade_id": tid,
+                         "symbol": sym, "detail": basis, "amount": str(-Decimal(amount))})
+        rows.sort(key=lambda r: (r["ts_ms"], 0 if r["kind"] == "CAPITAL" else 1))
+        balance = D0
+        by_component: dict[str, Decimal] = {}
+        for r in rows:
+            balance += Decimal(r["amount"])
+            r["balance"] = str(balance.quantize(D("0.01"), rounding=ROUND_HALF_UP))
+            if r["kind"] == "CHARGE":
+                by_component[r["component"]] = by_component.get(r["component"], D0) + Decimal(r["amount"])
+        return {"portfolio_id": portfolio_id, "name": pf[0],
+                "initial_capital": str(Decimal(pf[1])),
+                "cash": str(balance.quantize(D("0.01"), rounding=ROUND_HALF_UP)),
+                "rows": rows[-limit:] if limit > 0 else rows,
+                "charges_by_component": [
+                    {"component": k, "amount": str(-v.quantize(D("0.01"), rounding=ROUND_HALF_UP))}
+                    for k, v in sorted(by_component.items())]}
     finally:
         c.close()
 

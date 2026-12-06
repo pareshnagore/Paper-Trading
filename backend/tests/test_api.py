@@ -78,7 +78,9 @@ def test_full_limit_buy_flow(client):
     assert t["open_qty"] == 100
     cost = sum(float(f["price"]) * f["qty"] for f in o["fills"])
     pf = [p for p in client.get("/portfolios").json() if p["name"] == "Momentum"][0]
-    assert float(pf["cash"]) == pytest.approx(500000 - cost, abs=0.01)
+    # Cash is net: the broker's charges come out of the account too.
+    assert float(pf["charges"]) > 0
+    assert float(pf["cash"]) == pytest.approx(500000 - cost - float(pf["charges"]), abs=0.01)
 
 
 def test_buy_refused_when_cash_insufficient(client):

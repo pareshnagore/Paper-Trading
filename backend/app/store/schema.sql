@@ -200,3 +200,25 @@ CREATE TABLE IF NOT EXISTS watchlist_items (
     position        INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (watchlist_name, instrument_key)
 );
+
+-- Charges are append-only events: one row per component per fill. Portfolio cash subtracts the
+-- sum for the portfolio, so cash and P&L are net of what a real broker would charge.
+-- STT on delivery buys and stamp duty depend on how long shares are held, so they are charged on
+-- the sell that consumes them (see app/engine/charges.py); rows are never revised or refunded.
+CREATE TABLE IF NOT EXISTS charges (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    portfolio_id    TEXT NOT NULL REFERENCES portfolios(id),
+    trade_id        TEXT NOT NULL REFERENCES trades(id),
+    execution_id    INTEGER REFERENCES executions(id),
+    order_id        TEXT,
+    instrument_key  TEXT,
+    kind            TEXT NOT NULL,
+    amount          TEXT NOT NULL,
+    basis           TEXT,
+    day             TEXT NOT NULL,
+    created_at_ms   INTEGER NOT NULL,
+    UNIQUE (execution_id, kind)
+);
+
+CREATE INDEX IF NOT EXISTS idx_charges_portfolio ON charges(portfolio_id, day);
+CREATE INDEX IF NOT EXISTS idx_charges_trade ON charges(trade_id);

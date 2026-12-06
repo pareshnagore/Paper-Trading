@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
+from app.engine import charges as charge_engine
+from app.store import charges as charge_store
 from app.store import ledger
 from app.store import sell_legs
 
@@ -85,23 +87,37 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
     """
     cash = ledger.portfolio_cash(conn, portfolio_id)
     reserved = ledger.reserved_cash(conn, portfolio_id)
+    initial = Decimal(conn.execute("SELECT initial_capital FROM portfolios WHERE id = ?",
+                                   (portfolio_id,)).fetchone()[0])
     # Positions come from executions, not the status flag. realized_gross is the cached per-trade
     # figure (partial exits included); it is text, so the sum is done here in Decimal.
     trades = conn.execute(
         "SELECT t.id, t.instrument_key, COALESCE(i.symbol, t.instrument_key), t.realized_gross "
         "FROM trades t LEFT JOIN instruments i ON i.instrument_key = t.instrument_key "
         "WHERE t.portfolio_id = ?", (portfolio_id,)).fetchall()
+    charges_by_trade = charge_store.by_trade(conn, portfolio_id)
+    charges_total = charge_store.total(conn, portfolio_id)
     market_value = D0
     open_risk = D0
     realised = D0
+    realised_net = D0
+    charges_open = D0
+    charges_pending = D0
     unvalued = []
     positions = []
     for tid, key, symbol, gross in trades:
+        tchg = charges_by_trade.get(tid, D0)
         if gross is not None:
             realised += Decimal(gross)
         r = trade_risk(conn, tid)
         if r.qty == 0:
+            if gross is not None:
+                realised_net += Decimal(gross) - tchg
             continue
+        charges_open += tchg
+        # STT and stamp duty on these shares are only charged when they are sold, so report what
+        # the exit will still cost instead of leaving it implied.
+        charges_pending += charge_engine.pending_for_open_trade(charge_store.executions(conn, tid))
         mark = marks.get(key)
         if mark is None:
             unvalued.append(tid)
@@ -128,10 +144,15 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
         "open_risk": str(open_risk),
         "open_risk_pct": None if equity <= D0 else str((open_risk / equity).quantize(Decimal("0.0001"))),
         "realised_gross": str(realised.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "realised_net": str(realised_net.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "charges_total": str(charges_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "charges_open": str(charges_open.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "charges_pending": str(charges_pending.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "return_pct": None if initial <= D0 else str(((realised_net / initial) * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         "slots_used": positions_used(conn, portfolio_id),
         "slots_limit": None if cap_row is None else cap_row[0],
         "open_risk_warning": warn,
         "unvalued_trades": unvalued,
         "positions": positions,
-        "basis": "gross, charges excluded (v1)",
+        "basis": "net of Upstox charges (brokerage, STT, exchange, SEBI, stamp, DP, GST)",
     }

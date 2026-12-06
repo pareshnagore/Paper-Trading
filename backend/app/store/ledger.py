@@ -36,6 +36,10 @@ def portfolio_cash(conn, portfolio_id: str) -> Decimal:
         "JOIN trades t ON t.id = e.trade_id WHERE t.portfolio_id = ?", (portfolio_id,)):
         notional = Decimal(price) * qty
         cash += -notional if side == Side.BUY.value else notional
+    # Charges are events too: cash is what is left after the broker took its cut.
+    for (amount,) in conn.execute("SELECT amount FROM charges WHERE portfolio_id = ?",
+                                  (portfolio_id,)):
+        cash -= Decimal(amount)
     return cash
 
 

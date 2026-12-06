@@ -160,6 +160,7 @@ def test_portfolios_are_ring_fenced_in_readout(conn):
     assert D(rk.portfolio_readout(conn, a, {KEY: D("1400")})["cash"]) == D("486000")
 
 
-def test_readout_basis_is_stated_as_gross(conn):
+def test_readout_basis_is_stated_as_net(conn):
     pid = _pf(conn)
-    assert "gross" in rk.portfolio_readout(conn, pid, {})["basis"]
+    basis = rk.portfolio_readout(conn, pid, {})["basis"]
+    assert "net" in basis and "charge" in basis
