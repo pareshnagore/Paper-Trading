@@ -43,8 +43,19 @@ Owner picked items 2, 3, 4, 5 and 12 from the 4 Dec to-do. All five are built an
 - Deployed 6 Dec 10:05 IST (backend) and APK 10:15 (fourth install of the day; the Portfolios and Positions pages had a hardcoded three names and now list every portfolio). Live checks: Volume portfolio ₹5,00,000 with `max_positions` 5, Volume watchlist present, readout `slots 0 of 5`, migration clean.
 - Pushed to origin/main: `708c26f` backend, `217fd62` app, `5fa6c3e` docs. `docs/to-do.md` left untracked (temporary working file).
 - Not opened on the phone yet, so the portfolio card, fourth tab, slot line and the disabled-when-full state are unverified on screen.
+- Charges and the net figures: not opened on the phone either, so the net portfolio cards, the Trade log filters, the Ledger screen and the alert badge are unverified on screen.
+
+**Charges and the cash ledger (6 Dec 2026):**
+- Charges are events: a `charges` table, one row per component per fill; `portfolio_cash` subtracts them, so every figure is net. Rates in one dict: `app/engine/charges.py` (Upstox equity, NSE).
+- Delivery vs intraday per share by FIFO on the IST date. A buy fill pays brokerage, exchange, SEBI and GST at once; STT and stamp settle on the sell that consumes the shares, so no row is ever revised. An open position's unpaid STT/stamp is reported as `charges_pending`.
+- Both Upstox tables reproduced exactly in tests: delivery ₹286.51 and intraday ₹83.58 on a ₹1,00,000 round trip.
+- `GET /ledger` (capital, fills, charge rows, running balance); per-trade `charges`/`realised_net`; readout and summary net figures; `charges` on `/portfolios`.
+- Screens: Analytics deleted; Journal → Trade log (All/Open/Closed, gross + charges + net); new Ledger screen with the charge breakup; Alerts renders every API list; badge on the avatar; Positions unchanged, net on closed cards; `lib/format.dart` for whole-rupee capital and 2-dp prices.
+- Tests: 376 backend (13 + 6 new), 21 Flutter. Four old gross-cash assertions in `test_api.py`/`test_ledger.py` became net-of-charges; a future test asserting cash from notional alone will fail for the right reason.
+- Deployed 15:05 with the online DB backup at `data/backup/paper-before-charges-20261206.db`. Backfill: 132 rows, ₹685.12 (Momentum 268.97, Value 251.85, Swing 164.30, Volume 0). Momentum realised −132.55 gross → −401.52 net. APK installed 15:10.
+- Watch out: brokerage is flat ₹20 both sides; Upstox's "₹20 or 0.1%, lower" differs only below ₹20,000 order value.
 - Side hooks (trigger, candle, stop) still log failures only. The trigger-hook alert belongs to the alert batch.
-- Rest of the list: trailing stop 1%, ledger, charges model, FCM push, custom watchlists (design agreed).
+- Rest of the list: trailing stop 1%, FCM push, custom watchlists (design agreed).
 
 ## Paper-trading session, 5 Dec 2026 (algo HTTP retry and timeouts; 4 Dec EOD check)
 

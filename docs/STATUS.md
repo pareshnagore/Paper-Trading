@@ -11,8 +11,9 @@ STATUS.bak-*.md files; do not work from them.
   `config/watchlist.txt` (copied from PC 1 Dec 06:44, sha256 verified).
 - **Deployed 6 Dec 2026:** 06:25 the order-path alerts, stop sizing, protection reads and realised-P&L; 10:05
   the Volume portfolio (fourth portfolio and watchlist created on the live DB, `portfolios.max_positions`
-  added). `leap` restarted each time (token loaded, feed runner up). APKs installed 06:31, 10:07 and 10:15.
-  Details: Done, 6 Dec.
+  added); 15:05 the charges model and the cash ledger (backfill charged every existing trade: 132 rows,
+  ₹685.12). `leap` restarted each time (token loaded, feed runner up). APKs installed 06:31, 10:07, 10:15
+  and 15:10. Details: Done, 6 Dec.
 - **Algo's equity step (algo's project; changed on the VM 3 Dec 11:58 IST):** equity universe is the Nifty 500
   (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
   as `~/algo/ingestion/minute_ohlc_job_v1.py`. Coverage on 3 Dec: 495 of 495 returned candles. Details: progress.md, 3 Dec.
@@ -30,10 +31,10 @@ STATUS.bak-*.md files; do not work from them.
 - **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
 - **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
   by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
-- Tests: backend 357 pass on the PC (6 Dec; 27 new across `test_ops_alerts.py`, `test_trade_reads.py` and
-  `test_volume_portfolio.py`). On the VM only the 7 avg-fill tests were run (4 Dec); the full VM suite is
-  not re-run, per the owner.
-- Flutter: 17 pass; `flutter analyze` clean (6 Dec).
+- Tests: backend 376 pass on the PC (6 Dec; 13 charges cases in `test_charges.py` and 6 in
+  `test_charges_api.py` on top of the 27 alert/protection/Volume cases). Flutter 21 pass. On the VM only
+  the 7 avg-fill tests were run (4 Dec); the full VM suite is not re-run, per the owner.
+- Flutter: 21 pass; `flutter analyze` clean (6 Dec).
 - App name is "Sulfur". Package id `in.paresh.leap_ui` stays (installs update in place; a change would
   reset the stored token).
 - Build Flutter from PowerShell, not bash (see Build notes).
@@ -41,6 +42,52 @@ STATUS.bak-*.md files; do not work from them.
   Log: data\backend_api.log. Run tests from `backend/`.
 
 ## Done (built and verified)
+
+### Charges and the cash ledger (6 Dec 2026, deployed 15:0x IST)
+
+Charges are now events: a row per component appended when a fill lands, and portfolio cash subtracts
+them. Every rupee figure in the app is net of what Upstox would have taken.
+
+- Rates (Upstox calculator, equity, NSE, in `app/engine/charges.py` as one dict): brokerage ₹20 per
+  executed order both sides; STT 0.1% on delivery buy and sell, 0.025% on an intraday sell only;
+  exchange 0.00345%; SEBI 0.0001%; GST 18% of (brokerage + exchange + SEBI); stamp duty buy side only,
+  0.015% delivery and 0.003% intraday; DP ₹13.5 + 18% GST = ₹15.93 per scrip per sell day, delivery only.
+- Delivery versus intraday is decided **per share, FIFO**: a sell consumes the oldest shares first and a
+  share bought earlier the same IST day is intraday. A mixed sell splits its STT and stamp duty.
+- What is charged when: a BUY fill pays brokerage, exchange, SEBI and GST at once. STT and stamp duty
+  depend on how long the shares are held, so they are charged on the sell that consumes them, for both
+  legs. No charge row is ever revised or refunded, so the ledger stays append-only.
+- Consequence while a position is open: its buy-side STT and stamp are not charged yet. The readout
+  reports that as `charges_pending` (Value portfolio's open 20 shares: ₹10.30).
+- Measured example (₹1,00,000 buy and sell): delivery ₹286.51 (0.29% of the position), intraday ₹83.58
+  (0.08%). A 1% stop is about 0.71% net on a delivery round trip.
+- Backfill: the one-time migration charged every existing trade (flag `charges_backfilled_v1` in
+  `schema_meta`). 132 rows, ₹685.12 total: Momentum ₹268.97, Value ₹251.85, Swing ₹164.30, Volume nil.
+  Momentum's realised went from −132.55 gross to −401.52 net, ROI −0.08%.
+- API: `GET /ledger?portfolio_id=&limit=` (opening capital, fills, one row per charge component, running
+  balance; balance over the whole history so it ties to cash); per-trade `charges` and `realised_net` on
+  `GET /trades` and `GET /trades/{id}`; readout gains `realised_net`, `charges_total`, `charges_open`,
+  `charges_pending`, `return_pct`; summary gains the same plus `total_pnl_net` (equity − capital) and a
+  net `roi_pct`; `GET /portfolios` gains `charges`.
+- Tests: 13 engine/store/readout cases in `tests/test_charges.py` (both Upstox tables exactly),
+  6 API cases in `tests/test_charges_api.py`. Backend 376 pass.
+
+### Screens (6 Dec 2026, deployed)
+
+- **Analytics removed.** It read the same readout as Portfolios; its figures now live on the portfolio
+  cards (return and ROI are net, sub-line names the charges paid).
+- **Journal became Trade log:** every trade of a portfolio, filtered All/Open/Closed; a closed row shows
+  gross, charges and net, and the tap-through detail repeats the three figures.
+- **Ledger is new:** capital, fills and the charge breakup with a running balance per portfolio.
+- **Alerts renders every list the API serves**, including open position with no stop, an exit order that
+  expired unprotected at 15:30, and an order whose matching failed.
+- **Positions unchanged** (owner's decision): Open and Closed tabs, and the Closed card now shows gross,
+  charges and net instead of a single gross figure.
+- **Badge on the profile avatar** with the number of outstanding alert items.
+- Display rule: capital figures are whole rupees with Indian grouping; prices keep two decimals;
+  percentages two. Shared helper `lib/format.dart`.
+- Flutter: 21 tests pass, `flutter analyze` clean.
+
 
 ### Order-path alerts and stop sizing (6 Dec 2026, deployed 06:25 IST)
 - Matcher failures are recorded per order and shown in `GET /alerts` as `matcher_failures` (instrument,
@@ -249,11 +296,9 @@ STATUS.bak-*.md files; do not work from them.
 ## Pending: build (v2)
 1. **Trailing stop, 1% trail.** Decided 28 Nov 2026. Stop follows the high-water mark at 1% below it, moves
    up only, each move stored as a new version. Not built.
-2. **Ledger screen.** Planned with the profile menu. Not built.
-3. **Charges model.** All P&L is gross in v1. Charges to be added later.
-4. **Alerts by push notification (FCM).** Owner decided 6 Dec: alerts reach him in the app, and FCM is the
+2. **Alerts by push notification (FCM).** Owner decided 6 Dec: alerts reach him in the app, and FCM is the
    push build. Alerts are API and in-app only until it exists.
-5. **Custom watchlists (design agreed 6 Dec, not built).** Lists become rows the user creates in the app;
+3. **Custom watchlists (design agreed 6 Dec, not built).** Lists become rows the user creates in the app;
    only Momentum, Value, Swing and Volume stay permanent (their portfolios depend on the names). Add a
    `portfolio_id` to each watchlist row so the order sheet opens on a remembered portfolio (a new list
    inherits the last one used); the four built-ins point at their own. No rename for now; delete with a
@@ -317,8 +362,15 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 
 ## Locked decisions
 - No real orders. Live order placement is a separate, explicitly approved build (not started).
-- Three portfolios: Momentum, Value, Swing. Volume Scans deferred.
-- Charges excluded; all results gross.
+- Four portfolios: Momentum, Value, Swing and Volume (Volume added 6 Dec 2026, five slots).
+- Charges modelled on Upstox equity rates (NSE) and deducted from portfolio cash; every figure shown is net.
+  Rates live in one dict in `app/engine/charges.py`. Delivery versus intraday is decided per share, FIFO on
+  the IST date; buy-side STT and stamp are charged on the exit that consumes the shares.
+- Screens (6 Dec 2026): Analytics removed and folded into Portfolios; Journal became Trade log
+  (All/Open/Closed, gross + charges + net); Ledger added as the place for the charge breakup; Positions
+  keeps both Open and Closed tabs; Alerts renders every list the API serves; the avatar badge counts them.
+- Numbers on screen (6 Dec 2026): capital figures are whole rupees with Indian grouping, prices keep two
+  decimals, percentages keep two.
 - Market hours 09:15 to 15:30 IST, continuous trading only. No auction logic.
 - DAY orders cancelled at 15:30; GTC kept.
 - Prices: a price is shown if its trade is within 60 s (feed, then REST). Otherwise the most recent trade on
