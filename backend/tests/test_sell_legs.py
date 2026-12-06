@@ -286,7 +286,8 @@ def test_migration_converts_stops_to_orders_and_keeps_history(tmp_path):
     p = tmp_path / "legacy.db"
     c = sqlite3.connect(p)
     c.executescript(legacy_schema)
-    c.execute("INSERT INTO portfolios VALUES ('pf1','Momentum','500000',1)")
+    c.execute("INSERT INTO portfolios(id, name, initial_capital, created_at_ms) "
+              "VALUES ('pf1','Momentum','500000',1)")
     c.execute("INSERT INTO instruments VALUES (?, 'NSE', 'RELIANCE', '0.05', 1)", (KEY,))
     c.execute("INSERT INTO trades(id, portfolio_id, instrument_key, status, created_at_ms) "
               "VALUES ('tr_open','pf1',?, 'OPEN', 1)", (KEY,))

@@ -35,6 +35,8 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     _migrate_order_triggers(conn)
     _migrate_watchlist_position(conn)
     _migrate_sl_orders(conn)
+    _migrate_order_qty_follows(conn)
+    _migrate_portfolio_max_positions(conn)
     _ensure_sl_index(conn)
     _migrate_trade_status(conn)
     return conn
@@ -228,8 +230,45 @@ def _migrate_sl_orders(conn: sqlite3.Connection) -> None:
         raise RuntimeError(f"foreign key check failed after SL migration: {bad[:5]}")
 
 
+def _migrate_order_qty_follows(conn: sqlite3.Connection) -> None:
+    """Add orders.qty_follows_fill on databases created before it. Idempotent.
+
+    Existing stops default to 0: a stop already sized stays as it is, so the fix never resizes
+    a position that was protected before the upgrade.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(orders)")}
+    if "qty_follows_fill" in cols:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("ALTER TABLE orders ADD COLUMN qty_follows_fill INTEGER NOT NULL DEFAULT 0")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _migrate_portfolio_max_positions(conn: sqlite3.Connection) -> None:
+    """Add portfolios.max_positions on databases created before it. Idempotent.
+
+    Existing portfolios get NULL (no cap), so nothing changes for them. The cap is set on the row
+    that needs it, never inferred from a name in code.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(portfolios)")}
+    if "max_positions" in cols:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("ALTER TABLE portfolios ADD COLUMN max_positions INTEGER "
+                     "CHECK (max_positions IS NULL OR max_positions > 0)")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
 def _ensure_sl_index(conn: sqlite3.Connection) -> None:
-    """At most one active stop-loss SELL per trade. Idempotent; runs after the migration."""
+    """At most one active stop-loss SELL per trade. Idempotent; runs after the migrations."""
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_one_active_sl ON orders(trade_id) "
                  "WHERE sl_kind IS NOT NULL AND status IN ('WAITING_TRIGGER', 'PENDING', "
                  "'PARTIALLY_FILLED')")
@@ -279,14 +318,17 @@ def _audit(conn: sqlite3.Connection, event: str, entity_id: str | None, detail: 
     )
 
 
-def create_portfolio(conn, name: str, initial_capital: Decimal) -> str:
+def create_portfolio(conn, name: str, initial_capital: Decimal,
+                     max_positions: int | None = None) -> str:
     pid = f"pf_{uuid.uuid4().hex[:8]}"
     with _tx(conn):
         conn.execute(
-            "INSERT INTO portfolios(id, name, initial_capital, created_at_ms) VALUES (?, ?, ?, ?)",
-            (pid, name, str(initial_capital), now_ms()),
+            "INSERT INTO portfolios(id, name, initial_capital, max_positions, created_at_ms)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (pid, name, str(initial_capital), max_positions, now_ms()),
         )
-        _audit(conn, "PORTFOLIO_CREATED", pid, f"name={name} capital={initial_capital}")
+        _audit(conn, "PORTFOLIO_CREATED", pid,
+               f"name={name} capital={initial_capital} max_positions={max_positions}")
     return pid
 
 
@@ -477,6 +519,8 @@ def apply_snapshot(conn, order_id: str, snapshot: DepthSnapshot) -> dict:
             armed = sell_legs.convert_pending_stop(conn, order["trade_id"])
             if armed is not None:
                 _audit(conn, "STOP_ARMED_ON_FILL", armed, f"buy={order_id}")
+            # Later fills of a partly filled entry: an auto-sized stop follows the shares held.
+            sell_legs.grow_auto_stop(conn, order["trade_id"])
         return {"status": status, "fills": len(result.fills),
                 "filled_qty": result.filled_qty, "avg_price": result.avg_price,
                 "reason": reason}

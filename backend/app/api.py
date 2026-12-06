@@ -14,6 +14,7 @@ Orders are matched only against a depth snapshot supplied through the feed bound
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import sqlite3
 import sys
@@ -47,8 +48,11 @@ from app.store import store as st
 
 DEFAULT_DB = Path(__file__).resolve().parents[2] / "data" / "paper.db"
 EOD_DB = Path(__file__).resolve().parents[2] / "data" / "eod.db"
-PORTFOLIOS = ("Momentum", "Value", "Swing")
+PORTFOLIOS = ("Momentum", "Value", "Swing", "Volume")
+# Slot caps per portfolio. Volume is a scan list: five ideas at a time, five lakhs, no more.
+MAX_POSITIONS = {"Volume": 5}
 CAPITAL = Decimal("500000")  # Rs 5,00,000 each (confirmed)
+log = logging.getLogger("api")
 
 
 class _State:
@@ -85,6 +89,13 @@ def _watchlist_keys() -> list[str]:
                 keys.append(k)
             for (k,) in c.execute(
                     "SELECT DISTINCT t.instrument_key FROM pending_stops p JOIN trades t ON t.id = p.trade_id"):
+                keys.append(k)
+            # Held shares stay subscribed even after the symbol leaves a watchlist, so the position
+            # keeps its mark (and its portfolio keeps its value) across a backend restart.
+            for (k,) in c.execute(
+                    "SELECT DISTINCT t.instrument_key FROM trades t WHERE "
+                    " (SELECT COALESCE(SUM(CASE WHEN e.side='BUY' THEN e.qty ELSE -e.qty END), 0) "
+                    "  FROM executions e WHERE e.trade_id = t.id) > 0"):
                 keys.append(k)
         finally:
             c.close()
@@ -124,7 +135,7 @@ def _conn() -> sqlite3.Connection:
 
 
 def init_portfolios(db_path: Path | None = None) -> None:
-    """Create the three portfolios if missing. Idempotent."""
+    """Create the portfolios if missing. Idempotent. A cap is set only on creation."""
     if db_path is not None:
         _State.db_path = db_path
     c = _conn()
@@ -132,7 +143,7 @@ def init_portfolios(db_path: Path | None = None) -> None:
         for name in PORTFOLIOS:
             exists = c.execute("SELECT 1 FROM portfolios WHERE name=?", (name,)).fetchone()
             if not exists:
-                st.create_portfolio(c, name, CAPITAL)
+                st.create_portfolio(c, name, CAPITAL, max_positions=MAX_POSITIONS.get(name))
     finally:
         c.close()
 
@@ -260,6 +271,7 @@ def _apply_token(token: str) -> None:
         if _State.runner is not None:
             _State.runner.stop()
             _State.runner = None
+        _forget_book()  # a book from the previous run must not fill anything
         _close_recorder()
         wiring = StopWiring(_State.db_path)
         _State.wiring = wiring
@@ -268,7 +280,8 @@ def _apply_token(token: str) -> None:
         prune_recordings(RECORDINGS_DIR, RECORDINGS_MAX_BYTES, keep=new_path)
         _State.recorder = FrameRecorder(new_path)
         _State.runner = FeedRunner(token, _watchlist_keys(), match_instrument, FeedHealth,
-                                   on_quote_hook=wiring.on_quote, on_gap_hook=wiring.on_feed_gap,
+                                   on_quote_hook=wiring.on_quote,
+                                   on_gap_hook=lambda key: (_forget_book(key), wiring.on_feed_gap(key)),
                                    trigger_hook=_activate_triggers,
                                    marks=_State.marks, recorder=_State.recorder)
         _State.runner.start()
@@ -300,10 +313,12 @@ def list_portfolios() -> list[dict]:
     c = _conn()
     try:
         out = []
-        for pid, name, cap in c.execute("SELECT id, name, initial_capital FROM portfolios ORDER BY name"):
+        for pid, name, cap, mx in c.execute(
+                "SELECT id, name, initial_capital, max_positions FROM portfolios ORDER BY name"):
             cash = ledger.portfolio_cash(c, pid)
             out.append({"id": pid, "name": name, "initial_capital": cap,
-                        "cash": str(cash), "reserved_cash": str(ledger.reserved_cash(c, pid))})
+                        "cash": str(cash), "reserved_cash": str(ledger.reserved_cash(c, pid)),
+                        "max_positions": mx})
         return out
     finally:
         c.close()
@@ -432,16 +447,31 @@ def _subscribe_live(key: str) -> None:
             pass
 
 
+def positions_used(conn, portfolio_id: str) -> int:
+    """Slots in use: a trade holding shares, or one with a working buy and no fill yet.
+
+    A trade that was created and abandoned (no fills, no working order) does not count, and a
+    fully exited trade frees its slot. Buying more of an existing trade never adds a slot.
+    """
+    return risk_engine.positions_used(conn, portfolio_id)
+
+
 @app.post("/trades")
 def create_trade(body: TradeIn) -> dict:
     c = _conn()
     try:
-        row = c.execute("SELECT id FROM portfolios WHERE name=?", (body.portfolio,)).fetchone()
+        row = c.execute("SELECT id, max_positions FROM portfolios WHERE name=?",
+                        (body.portfolio,)).fetchone()
         if row is None:
             raise HTTPException(404, f"unknown portfolio {body.portfolio}")
+        if row["max_positions"] is not None:
+            used = positions_used(c, row["id"])
+            if used >= row["max_positions"]:
+                raise HTTPException(409, f"{body.portfolio} already has {used} of "
+                                         f"{row['max_positions']} positions open")
         st.register_instrument(c, body.instrument_key, "NSE", body.symbol,
                                _dec(body.tick_size, "tick_size"))
-        tid = st.create_trade(c, row[0], body.instrument_key, thesis=body.thesis)
+        tid = st.create_trade(c, row["id"], body.instrument_key, thesis=body.thesis)
         _subscribe_live(body.instrument_key)
         return {"trade_id": tid}
     finally:
@@ -460,7 +490,8 @@ def get_trade(trade_id: str) -> dict:
         return {"trade_id": t[0], "portfolio_id": t[1], "instrument_key": t[2],
                 "status": t[3], "open_qty": qty,
                 "avg_cost": None if avg is None else str(avg),
-                "reserved_sell_qty": ledger.reserved_qty(c, trade_id)}
+                "reserved_sell_qty": ledger.reserved_qty(c, trade_id),
+                "stop": sell_legs.current_stop(c, trade_id)}
     finally:
         c.close()
 
@@ -575,8 +606,9 @@ def cancel(order_id: str) -> dict:
 def exit_all_now(trade_id: str) -> dict:
     """Exit All Now: cancel every active sell on the trade and sell the whole position at market.
 
-    Checks for a usable bid book first, so nothing is cancelled when the market sell cannot run.
-    The sell is then matched against the last usable book. Any unfilled remainder is reported.
+    Fail closed: refused (nothing cancelled) when the feed is stale or there is no usable book.
+    The same freshness gate as a market buy, because the sell fills from the cached book.
+    Any unfilled remainder is reported.
     """
     c = _conn()
     try:
@@ -585,6 +617,9 @@ def exit_all_now(trade_id: str) -> dict:
         qty, _ = ledger.position(c, trade_id)
         if qty <= 0:
             raise HTTPException(409, "no open position to exit")
+        if feed_is_stale(FeedHealth.last_frame_ms, int(time.time() * 1000)):
+            raise HTTPException(409, f"{FEED_STALE}: feed is stale; exit refused and nothing "
+                                     "cancelled")
         row = c.execute("SELECT instrument_key FROM trades WHERE id = ?", (trade_id,)).fetchone()
         with _last_book_lock:
             snap = _last_book.get(row[0])
@@ -730,6 +765,9 @@ def alerts() -> dict:
     - pending_eod_confirmation: a daily-close stop has no official close yet (no substitute price).
     - unfilled_remainders: a market sell closed partly filled and the rest was cancelled.
     - unprotected_positions: an open position with no active stop-loss and no pending stop.
+    - matcher_failures: an order whose snapshot apply raised. Cleared by its next good snapshot.
+    - expired_exits: a DAY sell expired at 15:30 with shares still open and nothing protecting them.
+      origin is NEXT_SESSION_EXIT (the next-open limit of a breached daily stop) or DAY_SELL.
     """
     c = _conn()
     try:
@@ -751,8 +789,40 @@ def alerts() -> dict:
                 continue
             if sell_legs.current_stop(c, tid) is None:
                 unprotected.append({"trade_id": tid, "open_qty": qty})
+        # A DAY sell that expired at the latest cutoff leaves its shares with no exit. Today's
+        # expiries only: the list empties at the next trading day's cutoff, and as soon as the
+        # position is closed or protected again.
+        from datetime import datetime as _dt
+        from app.feed import market_hours as mh
+        cutoff_ms = int(mh.last_cutoff_before(_dt.now(mh.IST)).timestamp() * 1000)
+        candidates = c.execute(
+            "SELECT o.id AS order_id, o.trade_id, o.parent_order_id, o.qty, o.filled_qty, "
+            "o.created_at_ms, o.updated_at_ms FROM orders o WHERE o.side = 'SELL' "
+            "AND o.validity = 'DAY' AND o.status = 'EXPIRED' AND o.reason = 'DAY_ORDER_CUTOFF' "
+            "AND o.filled_qty < o.qty AND o.updated_at_ms >= ? "
+            "ORDER BY o.updated_at_ms DESC", (cutoff_ms,)).fetchall()
+        held: dict[str, int] = {}
+        expired = []
+        for r in candidates:
+            tid = r["trade_id"]
+            if tid not in held:
+                held[tid], _ = ledger.position(c, tid)
+            if held[tid] <= 0 or sell_legs.current_stop(c, tid) is not None:
+                continue
+            expired.append({**dict(r), "unfilled_qty": r["qty"] - r["filled_qty"],
+                            "open_qty": held[tid],
+                            "origin": "NEXT_SESSION_EXIT" if r["parent_order_id"] else "DAY_SELL"})
+        # A failure whose order is no longer active is history, not an outstanding item.
+        active = {r[0] for r in c.execute(
+            "SELECT id FROM orders WHERE status IN ('WAITING_TRIGGER','PENDING','PARTIALLY_FILLED')")}
+        with _match_failures_lock:
+            for oid in [k for k in _match_failures if k not in active]:
+                _match_failures.pop(oid, None)
+            failures = sorted((dict(v) for v in _match_failures.values()),
+                              key=lambda x: -x["last_ms"])
         return {"no_book_exits": no_book, "pending_eod_confirmation": pending,
-                "unfilled_remainders": unfilled, "unprotected_positions": unprotected}
+                "unfilled_remainders": unfilled, "unprotected_positions": unprotected,
+                "matcher_failures": failures, "expired_exits": expired}
     finally:
         c.close()
 
@@ -824,6 +894,21 @@ def place_trigger(body: TriggerIn) -> dict:
 # absent, crossed, or empty. It is never priced from LTP.
 _last_book: dict[str, DepthSnapshot] = {}
 _last_book_lock = threading.Lock()
+
+
+def _forget_book(instrument_key: str | None = None) -> None:
+    """Drop cached depth: after a feed gap (frames were lost, the book predates them) or a restart.
+
+    A book from before an outage must never fill an exit after the feed comes back. Per-instrument
+    age is NOT gated: a quiet symbol legitimately holds an old book while the feed is alive.
+    """
+    with _last_book_lock:
+        if instrument_key is None:
+            _last_book.clear()
+        else:
+            _last_book.pop(instrument_key, None)
+
+
 # Serialises market buys: cash check + insert + match must not interleave with another buy.
 _market_lock = threading.Lock()
 
@@ -835,8 +920,58 @@ def _remember_book(instrument_key: str, snap: DepthSnapshot) -> None:
             _last_book[instrument_key] = snap
 
 
+# Matching failures: one record per order whose snapshot apply raised, cleared by the next
+# successful snapshot for that order. An order that fills later stops alerting on its own.
+# In memory: a restart drops the record along with the condition it describes.
+MATCH_FAILURES_MAX = 50
+_match_failures: dict[str, dict] = {}
+_match_failures_lock = threading.Lock()
+
+
+def _record_match_failure(conn, order_id: str, instrument_key: str, exc: Exception) -> None:
+    """Record a failed snapshot apply. The first failure per order also writes one audit row:
+    durable evidence that survives a restart, without a row per failing tick."""
+    now = int(time.time() * 1000)
+    err = f"{type(exc).__name__}: {exc}"
+    with _match_failures_lock:
+        cur = _match_failures.get(order_id)
+        first = cur is None
+        if first:
+            if len(_match_failures) >= MATCH_FAILURES_MAX:
+                oldest = min(_match_failures, key=lambda k: _match_failures[k]["last_ms"])
+                _match_failures.pop(oldest, None)
+            _match_failures[order_id] = {"order_id": order_id, "instrument_key": instrument_key,
+                                         "error": err, "count": 1,
+                                         "first_ms": now, "last_ms": now}
+        else:
+            cur["count"] += 1
+            cur["last_ms"] = now
+            cur["error"] = err
+    if first:
+        try:
+            st._audit(conn, "MATCH_FAILED", order_id, f"instrument={instrument_key} {err}")
+        except sqlite3.Error:
+            pass  # the alert still records it; a failed audit write must not hide the failure
+
+
+def _clear_match_failure(order_id: str) -> None:
+    with _match_failures_lock:
+        _match_failures.pop(order_id, None)
+
+
+def reset_match_failures() -> None:
+    """Test helper: start from an empty registry."""
+    with _match_failures_lock:
+        _match_failures.clear()
+
+
 def match_instrument(instrument_key: str, snap: DepthSnapshot) -> dict:
-    """Match every active order on this instrument against one snapshot."""
+    """Match every active order on this instrument against one snapshot.
+
+    One order failing must not stop the others: the failure is recorded for /alerts and the
+    remaining orders are still matched against this snapshot. This is the 25 Nov lesson (a
+    broken write path looked like a quiet market for hours).
+    """
     _remember_book(instrument_key, snap)
     c = _conn()
     try:
@@ -844,7 +979,16 @@ def match_instrument(instrument_key: str, snap: DepthSnapshot) -> dict:
             "SELECT o.id FROM orders o JOIN trades t ON t.id=o.trade_id "
             "WHERE t.instrument_key=? AND o.status IN ('PENDING','PARTIALLY_FILLED') "
             "ORDER BY o.created_at_ms", (instrument_key,)).fetchall()
-        results = {oid: st.apply_snapshot(c, oid, snap) for (oid,) in orders}
+        results = {}
+        for (oid,) in orders:
+            try:
+                results[oid] = st.apply_snapshot(c, oid, snap)
+            except Exception as exc:  # noqa: BLE001 - recorded for /alerts; matching continues
+                log.exception("matching failed for order %s (%s)", oid, instrument_key)
+                _record_match_failure(c, oid, instrument_key, exc)
+                results[oid] = {"status": "ERROR", "fills": 0, "error": str(exc)}
+            else:
+                _clear_match_failure(oid)
         return {"orders_checked": len(results), "results": results}
     finally:
         c.close()
@@ -918,6 +1062,14 @@ def list_orders(portfolio_id: str | None = None, trade_id: str | None = None) ->
                 by_order.setdefault(oid, []).append((price, qty))
         for r in out:
             r["avg_fill_price"] = _avg_fill_price(by_order.get(r["id"], []))
+        # Protection per trade, so an edit sheet can show a stop set before the entry fills.
+        # One lookup per distinct trade, not per order.
+        stops: dict[str, dict | None] = {}
+        for r in out:
+            tid = r["trade_id"]
+            if tid not in stops:
+                stops[tid] = sell_legs.current_stop(c, tid)
+            r["stop"] = stops[tid]
         return out
     finally:
         c.close()
@@ -979,7 +1131,7 @@ def feed_status() -> dict:
 
 # ---------- token check and watchlists ----------
 
-WATCHLIST_NAMES = ("Momentum", "Value", "Swing")
+WATCHLIST_NAMES = ("Momentum", "Value", "Swing", "Volume")
 INSTRUMENT_MASTER = Path(__file__).resolve().parents[2] / "archive" / "NSE.json.gz"
 _master_cache: dict | None = None
 

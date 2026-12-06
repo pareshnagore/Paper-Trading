@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS portfolios (
     id              TEXT PRIMARY KEY,
     name            TEXT NOT NULL UNIQUE,
     initial_capital TEXT NOT NULL,
+    -- Cap on simultaneously used slots (open position, or a trade with a working buy). NULL = no cap.
+    max_positions   INTEGER CHECK (max_positions IS NULL OR max_positions > 0),
     created_at_ms   INTEGER NOT NULL
 );
 
@@ -68,6 +70,9 @@ CREATE TABLE IF NOT EXISTS orders (
     triggered_at_ms INTEGER,
     -- DAILY_CLOSE SL: trade date whose official close is still missing (alert, no substitute).
     eod_pending_date TEXT,
+    -- Stop-loss sell sized to the filled quantity: follows later fills of the same entry. Cleared
+    -- when the user sets or edits the quantity, so a deliberate partial stop is never resized.
+    qty_follows_fill INTEGER NOT NULL DEFAULT 0,
     CHECK ((order_type = 'LIMIT') = (limit_price IS NOT NULL)),
     CHECK (trigger_price IS NULL OR (side = 'BUY' AND order_type = 'LIMIT' AND sl_kind IS NULL)
                                  OR (side = 'SELL' AND order_type = 'MARKET' AND sl_kind IS NOT NULL)),

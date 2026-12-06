@@ -329,9 +329,9 @@ def test_session_check_reports_rejected_token(client, monkeypatch):
     assert r["upstox_ok"] is False and r["upstox_status"] == 401
 
 
-def test_three_named_watchlists_created(client):
+def test_four_named_watchlists_created(client):
     names = [w["name"] for w in client.get("/watchlists").json()]
-    assert names == ["Momentum", "Value", "Swing"]
+    assert names == ["Momentum", "Value", "Swing", "Volume"]
 
 
 def test_add_and_remove_symbol(client):

@@ -12,7 +12,7 @@ All money is Decimal. Nothing here places or changes an order.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_FLOOR, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 from app.store import ledger
 from app.store import sell_legs
@@ -62,6 +62,21 @@ def trade_risk(conn, trade_id: str) -> TradeRisk:
     return TradeRisk(trade_id, qty, avg, stop, planned)
 
 
+def positions_used(conn, portfolio_id: str) -> int:
+    """Slots in use: a trade holding shares, or one with a working buy and no fill yet.
+
+    A trade that was created and abandoned (no fills, no working order) does not count, and a
+    fully exited trade frees its slot. Buying more of an existing trade never adds a slot.
+    """
+    return conn.execute(
+        "SELECT COUNT(*) FROM trades t WHERE t.portfolio_id = ? AND ("
+        " (SELECT COALESCE(SUM(CASE WHEN e.side='BUY' THEN e.qty ELSE -e.qty END), 0) "
+        "  FROM executions e WHERE e.trade_id = t.id) > 0"
+        " OR EXISTS (SELECT 1 FROM orders o WHERE o.trade_id = t.id AND o.side = 'BUY' "
+        "            AND o.status IN ('WAITING_TRIGGER','PENDING','PARTIALLY_FILLED')))",
+        (portfolio_id,)).fetchone()[0]
+
+
 def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dict:
     """Portfolio view. marks maps instrument_key -> price used to value open positions.
 
@@ -70,15 +85,20 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
     """
     cash = ledger.portfolio_cash(conn, portfolio_id)
     reserved = ledger.reserved_cash(conn, portfolio_id)
+    # Positions come from executions, not the status flag. realized_gross is the cached per-trade
+    # figure (partial exits included); it is text, so the sum is done here in Decimal.
     trades = conn.execute(
-        "SELECT t.id, t.instrument_key, COALESCE(i.symbol, t.instrument_key) FROM trades t "
-        "LEFT JOIN instruments i ON i.instrument_key = t.instrument_key "
-        "WHERE t.portfolio_id = ?", (portfolio_id,)).fetchall()  # positions come from executions, not the status flag
+        "SELECT t.id, t.instrument_key, COALESCE(i.symbol, t.instrument_key), t.realized_gross "
+        "FROM trades t LEFT JOIN instruments i ON i.instrument_key = t.instrument_key "
+        "WHERE t.portfolio_id = ?", (portfolio_id,)).fetchall()
     market_value = D0
     open_risk = D0
+    realised = D0
     unvalued = []
     positions = []
-    for tid, key, symbol in trades:
+    for tid, key, symbol, gross in trades:
+        if gross is not None:
+            realised += Decimal(gross)
         r = trade_risk(conn, tid)
         if r.qty == 0:
             continue
@@ -96,6 +116,8 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
                           "mark": None if mark is None else str(mark)})
     equity = cash + market_value
     warn = equity > D0 and open_risk > equity * OPEN_RISK_WARN
+    cap_row = conn.execute("SELECT max_positions FROM portfolios WHERE id = ?",
+                           (portfolio_id,)).fetchone()
     return {
         "portfolio_id": portfolio_id,
         "cash": str(cash),
@@ -105,6 +127,9 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
         "equity": str(equity),
         "open_risk": str(open_risk),
         "open_risk_pct": None if equity <= D0 else str((open_risk / equity).quantize(Decimal("0.0001"))),
+        "realised_gross": str(realised.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "slots_used": positions_used(conn, portfolio_id),
+        "slots_limit": None if cap_row is None else cap_row[0],
         "open_risk_warning": warn,
         "unvalued_trades": unvalued,
         "positions": positions,

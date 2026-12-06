@@ -75,16 +75,18 @@ def _reference(conn, trade_id: str, planned_entry: Decimal | None) -> Decimal:
 def _insert(conn, trade_id: str, side: str, otype: str, qty: int, limit: Decimal | None,
             validity: str, status: str, *, sl_kind: str | None = None,
             trigger: Decimal | None = None, parent: str | None = None,
-            reason: str | None = None) -> str:
+            reason: str | None = None, qty_follows_fill: bool = False) -> str:
     """Raw insert. The caller owns the transaction."""
     oid = f"or_{uuid.uuid4().hex[:8]}"
     ts = st.now_ms()
     conn.execute(
         "INSERT INTO orders(id, trade_id, side, order_type, qty, limit_price, validity, status,"
-        " filled_qty, reason, created_at_ms, updated_at_ms, trigger_price, sl_kind, parent_order_id)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+        " filled_qty, reason, created_at_ms, updated_at_ms, trigger_price, sl_kind, parent_order_id,"
+        " qty_follows_fill)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
         (oid, trade_id, side, otype, qty, None if limit is None else str(limit), validity, status,
-         reason, ts, ts, None if trigger is None else str(trigger), sl_kind, parent))
+         reason, ts, ts, None if trigger is None else str(trigger), sl_kind, parent,
+         int(qty_follows_fill)))
     return oid
 
 
@@ -127,7 +129,8 @@ def set_stop(conn, trade_id: str, kind: str, trigger: Decimal,
 
     free = open_q - ledger.reserved_qty(conn, trade_id,
                                         exclude_order=old["id"] if old is not None else None)
-    qty = free if qty is None else qty
+    auto = qty is None          # sized to the free shares: follows later fills of the entry
+    qty = free if auto else qty
     if qty <= 0 or qty > free:
         raise sp.StopError(f"stop qty {qty} must be between 1 and the free shares {free}")
     with st._tx(conn):
@@ -137,7 +140,7 @@ def set_stop(conn, trade_id: str, kind: str, trigger: Decimal,
             st._audit(conn, "STOP_REPLACED", old["id"], f"by new stop, trigger {old['trigger_price']}")
         conn.execute("DELETE FROM pending_stops WHERE trade_id = ?", (trade_id,))
         oid = _insert(conn, trade_id, "SELL", "MARKET", qty, None, "GTC", "WAITING_TRIGGER",
-                      sl_kind=kind, trigger=trigger)
+                      sl_kind=kind, trigger=trigger, qty_follows_fill=auto)
         st._audit(conn, "STOP_SET", oid, f"trade={trade_id} kind={kind} trigger={trigger} qty={qty}")
     return {"state": "ORDER", "order_id": oid, "sl_kind": kind, "trigger_price": str(trigger),
             "qty": qty, "status": "WAITING_TRIGGER"}
@@ -157,10 +160,32 @@ def convert_pending_stop(conn, trade_id: str) -> str | None:
         return None
     conn.execute("DELETE FROM pending_stops WHERE trade_id = ?", (trade_id,))
     oid = _insert(conn, trade_id, "SELL", "MARKET", free, None, "GTC", "WAITING_TRIGGER",
-                  sl_kind=p["sl_kind"], trigger=Decimal(p["trigger_price"]))
+                  sl_kind=p["sl_kind"], trigger=Decimal(p["trigger_price"]), qty_follows_fill=True)
     st._audit(conn, "STOP_ARMED", oid,
               f"from pending entry: kind={p['sl_kind']} trigger={p['trigger_price']} qty={free}")
     return oid
+
+
+def grow_auto_stop(conn, trade_id: str) -> str | None:
+    """Grow an auto-sized stop-loss to the shares now held, after a later buy fill.
+
+    Only a stop whose quantity was sized automatically (from a pending stop, or set without a
+    quantity) follows the fills. A quantity the user set or edited is left alone: a deliberate
+    partial stop must not be resized behind his back. Called inside the fill transaction.
+    """
+    sl = conn.execute(
+        "SELECT id, qty FROM orders WHERE trade_id = ? AND sl_kind IS NOT NULL "
+        "AND qty_follows_fill = 1 AND status = 'WAITING_TRIGGER'", (trade_id,)).fetchone()
+    if sl is None:
+        return None
+    open_q, _ = ledger.position(conn, trade_id)
+    free = open_q - ledger.reserved_qty(conn, trade_id, exclude_order=sl["id"])
+    if free <= sl["qty"]:
+        return None
+    conn.execute("UPDATE orders SET qty = ?, updated_at_ms = ? WHERE id = ?",
+                 (free, st.now_ms(), sl["id"]))
+    st._audit(conn, "STOP_RESIZED", sl["id"], f"qty {sl['qty']}->{free} on later buy fill")
+    return sl["id"]
 
 
 # ---------- triggers ----------
@@ -389,12 +414,15 @@ def edit_sell(conn, order_id: str, qty: int, *, kind: str, validity: str = "GTC"
         sp.validate_stop(sl_kind, trigger, _reference(conn, o["trade_id"], None), initial=False)
 
     ts = st.now_ms()
+    # A stop keeps following later fills only while its quantity is unchanged and it stays a stop.
+    follows = o["qty_follows_fill"] if (kind == "SL" and qty == o["qty"]) else 0
     with st._tx(conn):
         conn.execute(
             "UPDATE orders SET qty = ?, order_type = ?, limit_price = ?, sl_kind = ?, trigger_price = ?,"
-            " status = ?, validity = ?, updated_at_ms = ? WHERE id = ?",
+            " status = ?, validity = ?, qty_follows_fill = ?, updated_at_ms = ? WHERE id = ?",
             (qty, new_type, None if new_limit is None else str(new_limit), new_sl,
-             None if new_trigger is None else str(new_trigger), new_status, validity, ts, order_id))
+             None if new_trigger is None else str(new_trigger), new_status, validity, follows, ts,
+             order_id))
         st._audit(conn, "SELL_EDITED", order_id,
                   f"qty {o['qty']}->{qty} kind {cur_kind}->{kind} trigger {o['trigger_price']}->"
                   f"{new_trigger} limit {o['limit_price']}->{new_limit} status {o['status']}->{new_status}")

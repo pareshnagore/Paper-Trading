@@ -25,6 +25,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "FeedRunner", _NoFeed)
     # Feed is alive for these tests; freshness gate has its own tests in test_feed_freshness.py.
     monkeypatch.setattr(api.FeedHealth, "last_frame_ms", int(time.time() * 1000))
+    api.reset_match_failures()  # the match-failure registry outlives a test in a shared process
     with TestClient(api.app) as c:  # runs startup -> creates 3 portfolios
         yield c
 
@@ -39,11 +40,13 @@ def _depth_body(snap):
     }
 
 
-def test_three_portfolios_created_at_startup(client):
-    names = [p["name"] for p in client.get("/portfolios").json()]
-    assert names == ["Momentum", "Swing", "Value"]
-    for p in client.get("/portfolios").json():
+def test_four_portfolios_created_at_startup(client):
+    rows = client.get("/portfolios").json()
+    assert [p["name"] for p in rows] == ["Momentum", "Swing", "Value", "Volume"]
+    for p in rows:
         assert p["cash"] == "500000"
+        # Only the scan list carries a slot cap.
+        assert p["max_positions"] == (5 if p["name"] == "Volume" else None)
 
 
 def test_token_is_held_in_memory_and_not_on_disk(client, tmp_path):
