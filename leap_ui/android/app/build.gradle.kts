@@ -7,10 +7,14 @@ plugins {
 
 android {
     namespace = "in.paresh.leap_ui"
-    compileSdk = flutter.compileSdkVersion
+    // 37 (not the Flutter default) because flutter_local_notifications and androidx.core 1.19 compile
+    // against API 37. The platform is installed here; targetSdk stays on the Flutter default.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // Required by flutter_local_notifications (java.time and friends on older devices).
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -43,6 +47,11 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+dependencies {
+    // Desugaring runtime for flutter_local_notifications.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
 flutter {

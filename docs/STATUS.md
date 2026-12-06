@@ -62,17 +62,23 @@ that project, and the access token comes from the instance metadata server — n
 - Events pushed: buy and sell fills, the above conditions, and the 16:30 day summary (fills, charges, open
   positions, unprotected count per portfolio — no price is invented after the close).
 - Tap routing: the notification carries `route=alerts`; the app opens the Alerts screen.
-- App: `firebase_core` + `firebase_messaging`, `google-services.json`, `POST_NOTIFICATIONS`, token
-  registered on launch and on refresh via `POST /push/token`. Widget tests pass an `Api`, and push setup only
-  runs when the app builds its own client, so tests never touch Firebase.
+- Foreground delivery: Android shows nothing for a message that arrives while the app is on screen, so the
+  app posts it itself through `flutter_local_notifications` on the same `leap_alerts` channel (high
+  importance). The channel is created by the app at startup, because a channel id Android has never seen
+  makes it fall back to its own channel.
+- App: `firebase_core` + `firebase_messaging` + `flutter_local_notifications`, `google-services.json`,
+  `POST_NOTIFICATIONS`, token registered on launch and on refresh via `POST /push/token`. Widget tests pass
+  an `Api`, and push setup only runs when the app builds its own client, so tests never touch Firebase.
 - Routes: `POST /push/token`, `GET /push/status`, `POST /push/test`.
 - Tests: 12 in `tests/test_push.py` (dedupe, one-send-only, dead token, retry cap, session window, fill hook,
   watcher events, EOD summary). Backend 388 pass.
-- Verified: token registered from the phone (`tokens: 1`) and `POST /push/test` returned
-  `delivered: true`. On-device display to be confirmed by the owner.
-- **Build gotcha:** with AGP 9.1 the `firebase_core` module fails with "Could not close incremental caches in
-  ... compileDebugKotlin" on this PC. `kotlin.incremental=false` in `android/gradle.properties` fixes it
-  (build time only). Without it the APK build fails outright.
+- Verified: token registered from the phone (`tokens: 1`); `POST /push/test` returned `delivered: true`; the
+  notification appears in the shade both with the app in the foreground (local notification) and in the
+  background (system FCM notification), on the `leap_alerts` channel.
+- **Build gotchas** (both cost a failed build): with AGP 9.1 the `firebase_core` module fails with "Could not
+  close incremental caches ... compileDebugKotlin", fixed by `kotlin.incremental=false` in
+  `android/gradle.properties`; and `flutter_local_notifications` needs `compileSdk = 37` plus core library
+  desugaring (`desugar_jdk_libs 2.1.5`), both set in `android/app/build.gradle.kts`. Build time only.
 
 
 

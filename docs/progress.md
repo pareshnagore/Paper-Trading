@@ -53,7 +53,9 @@ Owner picked items 2, 3, 4, 5 and 12 from the 4 Dec to-do. All five are built an
 - Tests: 12 new in `tests/test_push.py`; backend 388 pass.
 - Deployed 15:58 with `LEAP_FCM_PROJECT=sirious-2026` as a systemd drop-in; the phone registered (tokens: 1) and `POST /push/test` answered `delivered: true`. APK installed 16:00.
 - Build gotcha: AGP 9.1 + firebase_core fails with "Could not close incremental caches ... compileDebugKotlin"; `kotlin.incremental=false` in `android/gradle.properties` fixes it (costs build time only).
-- Open: on-device receipt of the test push to confirm, and the first live event waits for Monday's session.
+- Second build gotcha: flutter_local_notifications needs `compileSdk = 37` and core library desugaring (`desugar_jdk_libs 2.1.5`) in `android/app/build.gradle.kts`.
+- Foreground fix: Android shows nothing when the message arrives with the app on screen, so the app posts it itself through flutter_local_notifications on the `leap_alerts` channel, which it creates at startup. Confirmed in the shade for both foreground and background delivery.
+- Open: the first live event waits for Monday's session.
 - Charges and the net figures: not opened on the phone either, so the net portfolio cards, the Trade log filters, the Ledger screen and the alert badge are unverified on screen.
 
 **Charges and the cash ledger (6 Dec 2026):**
