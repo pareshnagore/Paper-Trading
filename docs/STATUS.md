@@ -345,11 +345,8 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
    prefix first, ~8 hits) feeds the add dialog. No new portfolios from the app.
 
 ## Accepted v1 gaps (agreed; not scheduled)
-- Two v1 gaps are fixed in code (6 Dec) but not yet running on the VM: a buy filling in parts left later
-  fills unprotected, and a next-open DAY limit unfilled at 15:30 expired with no warning.
 - The last-book cache is in memory: the first exit after a backend restart waits for a fresh book.
 - Market-buy cash check uses the last book; a live fill is not yet verified.
-- Alerts are API-only.
 - Algo EOD equity: 679 instruments return no candles each run. Owner's decision (4 Dec): ignore, no filtering.
 
 ## Bugs
