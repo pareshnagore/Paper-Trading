@@ -11,7 +11,7 @@ STATUS.bak-*.md files; do not work from them.
   `config/watchlist.txt` (copied from PC 1 Dec 06:44, sha256 verified).
 - **Deployed 6 Dec 2026:** 06:25 the order-path alerts, stop sizing, protection reads and realised-P&L; 10:05
   the Volume portfolio (fourth portfolio and watchlist created on the live DB, `portfolios.max_positions`
-  added). `leap` restarted each time (token loaded, feed runner up). APKs installed 06:31 and 10:07.
+  added). `leap` restarted each time (token loaded, feed runner up). APKs installed 06:31, 10:07 and 10:15.
   Details: Done, 6 Dec.
 - **Algo's equity step (algo's project; changed on the VM 3 Dec 11:58 IST):** equity universe is the Nifty 500
   (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
@@ -84,6 +84,8 @@ STATUS.bak-*.md files; do not work from them.
 - `_watchlist_keys()` now also subscribes instruments with a **held position**, so a symbol removed from
   every list keeps its mark (and the portfolio keeps its value) after a backend restart. Before this, the
   mark survived only until the next restart.
+- The Portfolios, Positions and Trade pages grouped by a hardcoded three names; they now list every portfolio
+  the backend returns (known names first, any others after), so the Volume card and section appear.
 - No quantity prefill (owner's decision): he types the quantity, and the funds line disables the order
   when free cash cannot cover it. No 1% risk sizing for this portfolio. No volume data in the app —
   Chartink stays the scanner; no new exit types.

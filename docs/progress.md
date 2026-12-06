@@ -40,8 +40,9 @@ Owner picked items 2, 3, 4, 5 and 12 from the 4 Dec to-do. All five are built an
 - User-created custom watchlists were designed and parked: recorded in STATUS as a pending item.
 
 **Open:**
-- Deployed 6 Dec 10:05 IST (backend) and 10:07 (APK). Live checks: Volume portfolio ₹5,00,000 with `max_positions` 5, Volume watchlist present, readout `slots 0 of 5`, migration clean.
-- Not opened on the phone yet, so the fourth tab, the slot line and the disabled-when-full state are unverified on screen.
+- Deployed 6 Dec 10:05 IST (backend) and APK 10:15 (fourth install of the day; the Portfolios and Positions pages had a hardcoded three names and now list every portfolio). Live checks: Volume portfolio ₹5,00,000 with `max_positions` 5, Volume watchlist present, readout `slots 0 of 5`, migration clean.
+- Pushed to origin/main: `708c26f` backend, `217fd62` app, `5fa6c3e` docs. `docs/to-do.md` left untracked (temporary working file).
+- Not opened on the phone yet, so the portfolio card, fourth tab, slot line and the disabled-when-full state are unverified on screen.
 - Side hooks (trigger, candle, stop) still log failures only. The trigger-hook alert belongs to the alert batch.
 - Rest of the list: trailing stop 1%, ledger, charges model, FCM push, custom watchlists (design agreed).
 
