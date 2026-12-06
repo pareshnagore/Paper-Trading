@@ -222,3 +222,29 @@ CREATE TABLE IF NOT EXISTS charges (
 
 CREATE INDEX IF NOT EXISTS idx_charges_portfolio ON charges(portfolio_id, day);
 CREATE INDEX IF NOT EXISTS idx_charges_trade ON charges(trade_id);
+
+-- Push notification plumbing. Tokens are registered by the app; events are an outbox so a push is
+-- written in the same transaction as the state change that caused it and sent by a background
+-- sender. dedupe_key is UNIQUE: one push per event, ever (the owner chose no repeats).
+CREATE TABLE IF NOT EXISTS push_tokens (
+    token          TEXT PRIMARY KEY,
+    platform       TEXT NOT NULL DEFAULT 'android',
+    created_at_ms  INTEGER NOT NULL,
+    last_seen_ms   INTEGER NOT NULL,
+    dead           INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS push_events (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL,
+    dedupe_key     TEXT NOT NULL UNIQUE,
+    title          TEXT NOT NULL,
+    body           TEXT NOT NULL,
+    data_json      TEXT,
+    created_at_ms  INTEGER NOT NULL,
+    sent_at_ms     INTEGER,
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    last_error     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_events_unsent ON push_events(sent_at_ms);

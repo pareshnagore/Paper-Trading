@@ -2,26 +2,43 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'app_shell.dart';
+import 'push.dart';
 
 const String kBackendUrl = String.fromEnvironment('LEAP_API', defaultValue: 'http://127.0.0.1:8000');
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const LeapApp());
 }
 
-class LeapApp extends StatelessWidget {
+class LeapApp extends StatefulWidget {
   const LeapApp({super.key, this.api});
 
-  /// Injectable for tests; the app builds its own client when this is null.
+  /// Injectable for tests; the app builds its own client when this is null. Push registration runs
+  /// only when the app owns the client, so widget tests never touch Firebase.
   final Api? api;
+
+  @override
+  State<LeapApp> createState() => _LeapAppState();
+}
+
+class _LeapAppState extends State<LeapApp> {
+  late final Api _api = widget.api ?? Api(baseUrl: kBackendUrl);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.api == null) PushService(_api).start();
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Sulfur',
       debugShowCheckedModeBanner: false,
+      navigatorKey: PushService.navigatorKey,
       theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
-      home: TokenGate(api: api ?? Api(baseUrl: kBackendUrl)),
+      home: TokenGate(api: _api),
     );
   }
 }

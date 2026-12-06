@@ -211,6 +211,10 @@ class Api {
   Future<List<Map<String, dynamic>>> trades(String portfolioId) async =>
       _list(await _get('/trades', {'portfolio_id': portfolioId}));
 
+  /// Register this device's FCM token. Called on launch and on every token refresh.
+  Future<void> registerPushToken(String token) async =>
+      _post('/push/token', {'token': token, 'platform': 'android'});
+
   Future<List<Map<String, dynamic>>> watchlist() async => _list(await _get('/watchlist'));
 
   Future<Map<String, dynamic>> feedStatus() async =>

@@ -475,8 +475,16 @@ def apply_snapshot(conn, order_id: str, snapshot: DepthSnapshot) -> dict:
 
         result = match_order(side, otype, remaining, snapshot, limit)
         ts = now_ms()
+        label = None
+        if result.fills:
+            # Symbol and portfolio for the push text, resolved once per snapshot.
+            label = conn.execute(
+                "SELECT COALESCE(i.symbol, t.instrument_key), p.name FROM trades t"
+                " JOIN portfolios p ON p.id = t.portfolio_id"
+                " LEFT JOIN instruments i ON i.instrument_key = t.instrument_key WHERE t.id = ?",
+                (order["trade_id"],)).fetchone()
         for f in result.fills:
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO executions(order_id, trade_id, side, price, qty, snapshot_id,"
                 " level_index, exchange_ts_ms, receive_ts_ms, created_at_ms)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -484,6 +492,16 @@ def apply_snapshot(conn, order_id: str, snapshot: DepthSnapshot) -> dict:
                  snapshot.snapshot_id, f.level_index, snapshot.exchange_ts_ms,
                  snapshot.receive_ts_ms, ts),
             )
+            # The push is an outbox row inside this same transaction: it commits with the fill or not
+            # at all, and the sender delivers it after the transaction closes.
+            from app.push import outbox as push_outbox
+            symbol = label[0] if label else order["trade_id"]
+            portfolio = label[1] if label else ""
+            push_outbox.emit(
+                conn, "FILL", f"FILL:{cur.lastrowid}",
+                f"{side.value} filled: {symbol} {f.qty} @ {f.price}",
+                f"{portfolio} · {side.value.lower()} {f.qty} at {f.price}",
+                {"route": "alerts", "trade_id": order["trade_id"]})
 
         new_filled = order["filled_qty"] + result.filled_qty
         # Market: unfilled remainder is cancelled after this pass (spec 5/6), EXCEPT a stop-loss sell:

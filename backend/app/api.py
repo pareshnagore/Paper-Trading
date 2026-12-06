@@ -46,6 +46,9 @@ from app.store import charges as charge_store
 from app.store import cutoff
 from app.store import ledger
 from app.store import store as st
+from app.push import fcm
+from app.push import outbox as push_outbox
+from app.push import watcher as push_watcher
 
 D = Decimal
 D0 = Decimal("0")
@@ -188,9 +191,22 @@ async def _lifespan(_app: FastAPI):
     token_file = os.environ.get("LEAP_TOKEN_FILE")
     if token_file:
         token_task = asyncio.create_task(_watch_token_file(Path(token_file), stop))
+    # Push notifications: the sender drains the outbox and the watcher turns conditions into events.
+    # Both run only when a Firebase project is configured, so tests and local runs never touch FCM.
+    push_threads = []
+    if fcm.enabled():
+        sender = push_outbox.Sender(lambda: st.connect(_State.db_path))
+        watcher = push_watcher.Watcher(
+            lambda: st.connect(_State.db_path),
+            failures_getter=lambda: [dict(v) for v in _match_failures.values()])
+        sender.start()
+        watcher.start()
+        push_threads = [sender, watcher]
     try:
         yield
     finally:
+        for t in push_threads:
+            t.stop()
         stop.set()
         await task
         await eod_task
@@ -842,6 +858,55 @@ def alerts() -> dict:
     finally:
         c.close()
 
+
+
+class PushTokenIn(BaseModel):
+    token: str = Field(min_length=20)
+    platform: str = "android"
+
+
+@app.post("/push/token")
+def push_register(body: PushTokenIn) -> dict:
+    """Register this device's FCM token. The app calls it on launch and on every token refresh."""
+    c = _conn()
+    try:
+        push_outbox.register_token(c, body.token, body.platform)
+        return {"registered": True, "tokens": len(push_outbox.live_tokens(c))}
+    finally:
+        c.close()
+
+
+@app.get("/push/status")
+def push_status() -> dict:
+    """Is push configured, how many devices, how many events are waiting."""
+    c = _conn()
+    try:
+        return {"enabled": fcm.enabled(), "project": fcm.project() or None,
+                "tokens": len(push_outbox.live_tokens(c)),
+                "pending_events": len(push_outbox.pending(c, limit=1000))}
+    finally:
+        c.close()
+
+
+@app.post("/push/test")
+def push_test() -> dict:
+    """Send a test notification to every registered device. Used once after setup."""
+    if not fcm.enabled():
+        raise HTTPException(409, "push is not configured (LEAP_FCM_PROJECT unset)")
+    c = _conn()
+    try:
+        tokens = push_outbox.live_tokens(c)
+        if not tokens:
+            raise HTTPException(409, "no device token registered yet")
+        results = []
+        for t in tokens:
+            ok, err = fcm.send(t, "Leap test", "Push works. Tapping opens Alerts.", {"route": "alerts"})
+            if err == "UNREGISTERED":
+                push_outbox.mark_token_dead(c, t)
+            results.append({"delivered": ok, "error": err})
+        return {"tokens": len(tokens), "results": results}
+    finally:
+        c.close()
 
 
 @app.post("/snapshots/{instrument_key}")

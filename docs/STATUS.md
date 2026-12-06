@@ -12,8 +12,9 @@ STATUS.bak-*.md files; do not work from them.
 - **Deployed 6 Dec 2026:** 06:25 the order-path alerts, stop sizing, protection reads and realised-P&L; 10:05
   the Volume portfolio (fourth portfolio and watchlist created on the live DB, `portfolios.max_positions`
   added); 15:05 the charges model and the cash ledger (backfill charged every existing trade: 132 rows,
-  ₹685.12). `leap` restarted each time (token loaded, feed runner up). APKs installed 06:31, 10:07, 10:15
-  and 15:10. Details: Done, 6 Dec.
+  ₹685.12); 15:58 push notifications (`LEAP_FCM_PROJECT=sirious-2026` added as a systemd drop-in
+  `/etc/systemd/system/leap.service.d/fcm.conf`). `leap` restarted each time (token loaded, feed runner up).
+  APKs installed 06:31, 10:07, 10:15, 15:10 and 16:00. Details: Done, 6 Dec.
 - **Algo's equity step (algo's project; changed on the VM 3 Dec 11:58 IST):** equity universe is the Nifty 500
   (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
   as `~/algo/ingestion/minute_ohlc_job_v1.py`. Coverage on 3 Dec: 495 of 495 returned candles. Details: progress.md, 3 Dec.
@@ -31,9 +32,9 @@ STATUS.bak-*.md files; do not work from them.
 - **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
 - **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
   by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
-- Tests: backend 376 pass on the PC (6 Dec; 13 charges cases in `test_charges.py` and 6 in
-  `test_charges_api.py` on top of the 27 alert/protection/Volume cases). Flutter 21 pass. On the VM only
-  the 7 avg-fill tests were run (4 Dec); the full VM suite is not re-run, per the owner.
+- Tests: backend 388 pass on the PC (6 Dec; 19 charge cases and 12 push cases on top of the 27
+  alert/protection/Volume cases). Flutter 21 pass. On the VM only the 7 avg-fill tests were run (4 Dec); the
+  full VM suite is not re-run, per the owner.
 - Flutter: 21 pass; `flutter analyze` clean (6 Dec).
 - App name is "Sulfur". Package id `in.paresh.leap_ui` stays (installs update in place; a change would
   reset the stored token).
@@ -43,7 +44,39 @@ STATUS.bak-*.md files; do not work from them.
 
 ## Done (built and verified)
 
-### Charges and the cash ledger (6 Dec 2026, deployed 15:0x IST)
+### Push notifications (6 Dec 2026, deployed)
+
+Backend sends through the same Firebase project the Sirious app used (`sirious-2026`); leap is a second
+Android app inside it, so no new project, billing or key file was created. The VM's service account
+(`601472776894-compute@developer.gserviceaccount.com`) was granted `roles/firebasecloudmessaging.admin` on
+that project, and the access token comes from the instance metadata server — no firebase-admin dependency.
+
+- Transport (`app/push/fcm.py`): FCM HTTP v1, one call per token. `UNREGISTERED`/404 marks the device token
+  dead; every failure is recorded and never raised, so a push cannot affect trading.
+- Outbox (`app/push/outbox.py`): a fill or a state change writes an event row **inside its own transaction**;
+  a sender thread drains it. `dedupe_key` is UNIQUE, so one push per event, ever (owner's decision: no
+  repeats). Events that fail three times are left alone rather than retried forever.
+- Watcher (`app/push/watcher.py`): scans every 20 s and emits what the Alerts screen derives — position with
+  no stop, stop fired but not filled, daily stop awaiting the close, partly-filled exit, rejected order,
+  matcher failure (session only) and an exit order that expired at 15:30 (after the close only).
+- Events pushed: buy and sell fills, the above conditions, and the 16:30 day summary (fills, charges, open
+  positions, unprotected count per portfolio — no price is invented after the close).
+- Tap routing: the notification carries `route=alerts`; the app opens the Alerts screen.
+- App: `firebase_core` + `firebase_messaging`, `google-services.json`, `POST_NOTIFICATIONS`, token
+  registered on launch and on refresh via `POST /push/token`. Widget tests pass an `Api`, and push setup only
+  runs when the app builds its own client, so tests never touch Firebase.
+- Routes: `POST /push/token`, `GET /push/status`, `POST /push/test`.
+- Tests: 12 in `tests/test_push.py` (dedupe, one-send-only, dead token, retry cap, session window, fill hook,
+  watcher events, EOD summary). Backend 388 pass.
+- Verified: token registered from the phone (`tokens: 1`) and `POST /push/test` returned
+  `delivered: true`. On-device display to be confirmed by the owner.
+- **Build gotcha:** with AGP 9.1 the `firebase_core` module fails with "Could not close incremental caches in
+  ... compileDebugKotlin" on this PC. `kotlin.incremental=false` in `android/gradle.properties` fixes it
+  (build time only). Without it the APK build fails outright.
+
+
+
+### Charges and the cash ledger (6 Dec 2026, deployed 15:05 IST)
 
 Charges are now events: a row per component appended when a fill lands, and portfolio cash subtracts
 them. Every rupee figure in the app is net of what Upstox would have taken.
@@ -296,8 +329,8 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
 ## Pending: build (v2)
 1. **Trailing stop, 1% trail.** Decided 28 Nov 2026. Stop follows the high-water mark at 1% below it, moves
    up only, each move stored as a new version. Not built.
-2. **Alerts by push notification (FCM).** Owner decided 6 Dec: alerts reach him in the app, and FCM is the
-   push build. Alerts are API and in-app only until it exists.
+2. **Alerts by push notification (FCM).** Built and deployed 6 Dec 2026 (see Done). Open: on-device receipt
+   to be confirmed, and the first live event waits for Monday's session.
 3. **Custom watchlists (design agreed 6 Dec, not built).** Lists become rows the user creates in the app;
    only Momentum, Value, Swing and Volume stay permanent (their portfolios depend on the names). Add a
    `portfolio_id` to each watchlist row so the order sheet opens on a remembered portfolio (a new list

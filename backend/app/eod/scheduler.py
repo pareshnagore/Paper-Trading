@@ -74,7 +74,25 @@ class EodScheduler:
             stops.update(stop_wiring.run_daily_stops(self.paper_db, self.eod_db, key, trade_date, ts_ms))
         self.last_run = {"trade_date": trade_date, "collected": collected, "stops": stops}
         log.info("EOD %s collected=%s stops=%s", trade_date, collected, stops)
+        self._push_summary(trade_date)
         return self.last_run
+
+    def _push_summary(self, trade_date: str) -> None:
+        """One notification with the day's shape per portfolio. Never blocks the EOD run."""
+        try:
+            from app.push import outbox as push_outbox
+
+            conn = st.connect(self.paper_db)
+            try:
+                body = day_summary(conn, trade_date)
+                if body:
+                    push_outbox.emit(conn, "EOD", f"EOD:{trade_date}",
+                                     f"Day summary {trade_date}", body, {"route": "alerts"})
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - a summary must not fail the EOD job
+            log.exception("EOD summary push failed")
+
 
     async def run_forever(self, stop: asyncio.Event, clock=None) -> None:
         clock = clock or (lambda: datetime.now(mh.IST))
@@ -100,3 +118,43 @@ class EodScheduler:
                     break
                 except asyncio.TimeoutError:
                     pass
+
+
+def day_summary(conn, trade_date: str) -> str:
+    """Fills, charges and open positions per portfolio for one IST trade date.
+
+    Prices are not used: after the close a mark is deliberately missing, and the summary must not
+    invent one. It reports what happened and what is unprotected.
+    """
+    from decimal import Decimal
+
+    from app.store import ledger, sell_legs
+
+    y, m, d = (int(x) for x in trade_date.split("-"))
+    start = int(datetime(y, m, d, tzinfo=mh.IST).timestamp() * 1000)
+    end = start + 86_400_000
+    lines = []
+    for pid, name in conn.execute("SELECT id, name FROM portfolios ORDER BY name").fetchall():
+        fills = conn.execute(
+            "SELECT COUNT(*) FROM executions e JOIN trades t ON t.id = e.trade_id"
+            " WHERE t.portfolio_id = ? AND e.created_at_ms >= ? AND e.created_at_ms < ?",
+            (pid, start, end)).fetchone()[0]
+        charged = Decimal("0")
+        for (amount,) in conn.execute(
+                "SELECT amount FROM charges WHERE portfolio_id = ? AND created_at_ms >= ?"
+                " AND created_at_ms < ?", (pid, start, end)):
+            charged += Decimal(amount)
+        open_n = unprotected = 0
+        for (tid,) in conn.execute("SELECT id FROM trades WHERE portfolio_id = ?", (pid,)).fetchall():
+            if ledger.position(conn, tid)[0] > 0:
+                open_n += 1
+                if sell_legs.current_stop(conn, tid) is None:
+                    unprotected += 1
+        if fills or charged or open_n:
+            line = f"{name}: {fills} fills, ₹{charged.quantize(Decimal('1'))} charges, {open_n} open"
+            if unprotected:
+                line += f", {unprotected} with no stop"
+            lines.append(line)
+    return "\n".join(lines)
+
+

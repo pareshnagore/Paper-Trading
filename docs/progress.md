@@ -43,6 +43,17 @@ Owner picked items 2, 3, 4, 5 and 12 from the 4 Dec to-do. All five are built an
 - Deployed 6 Dec 10:05 IST (backend) and APK 10:15 (fourth install of the day; the Portfolios and Positions pages had a hardcoded three names and now list every portfolio). Live checks: Volume portfolio ₹5,00,000 with `max_positions` 5, Volume watchlist present, readout `slots 0 of 5`, migration clean.
 - Pushed to origin/main: `708c26f` backend, `217fd62` app, `5fa6c3e` docs. `docs/to-do.md` left untracked (temporary working file).
 - Not opened on the phone yet, so the portfolio card, fourth tab, slot line and the disabled-when-full state are unverified on screen.
+
+**Push notifications (6 Dec 2026):**
+- Reused the Sirious Firebase project `sirious-2026` (leap is a second Android app in it): no new project, no billing, no key file. Granted the VM service account `roles/firebasecloudmessaging.admin` on that project; the access token comes from the instance metadata server, so the transport is stdlib only (no firebase-admin).
+- Outbox pattern: a fill writes its push event in the same transaction, a sender thread drains it every 5 s. `dedupe_key` UNIQUE → one push per event, ever. An unregistered token gets marked dead; three failed attempts and the event is parked.
+- Watcher every 20 s emits: no stop on a held position (session), stop fired but unfilled, daily stop awaiting the close, partly-filled exit, rejected order, matcher failure; and the 15:30 exit expiry after the close. The 16:30 EOD scheduler adds the day summary (fills, charges, open and unprotected counts — no price invented after the close).
+- Tap opens the Alerts screen (`route=alerts`).
+- App: firebase_core + firebase_messaging, google-services.json, POST_NOTIFICATIONS, token posted to `POST /push/token` on launch and on refresh.
+- Tests: 12 new in `tests/test_push.py`; backend 388 pass.
+- Deployed 15:58 with `LEAP_FCM_PROJECT=sirious-2026` as a systemd drop-in; the phone registered (tokens: 1) and `POST /push/test` answered `delivered: true`. APK installed 16:00.
+- Build gotcha: AGP 9.1 + firebase_core fails with "Could not close incremental caches ... compileDebugKotlin"; `kotlin.incremental=false` in `android/gradle.properties` fixes it (costs build time only).
+- Open: on-device receipt of the test push to confirm, and the first live event waits for Monday's session.
 - Charges and the net figures: not opened on the phone either, so the net portfolio cards, the Trade log filters, the Ledger screen and the alert badge are unverified on screen.
 
 **Charges and the cash ledger (6 Dec 2026):**
