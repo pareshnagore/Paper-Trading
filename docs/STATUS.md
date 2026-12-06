@@ -1,6 +1,6 @@
 # Paper-trading app ("Sulfur"): status
 
-Updated 4 Dec 2026, 14:36 IST. Source of truth for the project. Older notes are in
+Updated 6 Dec 2026, 06:10 IST. Source of truth for the project. Older notes are in
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
@@ -9,6 +9,10 @@ STATUS.bak-*.md files; do not work from them.
   copied from the PC working tree (not committed yet; see Done).
   `LEAP_TOKEN_FILE` points at algo's token file. Live data: `~/leap/data/paper.db`, `eod.db`,
   `config/watchlist.txt` (copied from PC 1 Dec 06:44, sha256 verified).
+- **Deployed 6 Dec 2026:** 06:25 the order-path alerts, stop sizing, protection reads and realised-P&L; 10:05
+  the Volume portfolio (fourth portfolio and watchlist created on the live DB, `portfolios.max_positions`
+  added). `leap` restarted each time (token loaded, feed runner up). APKs installed 06:31 and 10:07.
+  Details: Done, 6 Dec.
 - **Algo's equity step (algo's project; changed on the VM 3 Dec 11:58 IST):** equity universe is the Nifty 500
   (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
   as `~/algo/ingestion/minute_ohlc_job_v1.py`. Coverage on 3 Dec: 495 of 495 returned candles. Details: progress.md, 3 Dec.
@@ -26,9 +30,10 @@ STATUS.bak-*.md files; do not work from them.
 - **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
 - **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
   by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
-- Tests: backend 330 pass on the PC (4 Dec, incl. 7 avg-fill tests). On the VM only those 7 were run (4 Dec);
-  the full VM suite is not re-run, per the owner.
-- Flutter: 16 pass; `flutter analyze` clean (4 Dec).
+- Tests: backend 357 pass on the PC (6 Dec; 27 new across `test_ops_alerts.py`, `test_trade_reads.py` and
+  `test_volume_portfolio.py`). On the VM only the 7 avg-fill tests were run (4 Dec); the full VM suite is
+  not re-run, per the owner.
+- Flutter: 17 pass; `flutter analyze` clean (6 Dec).
 - App name is "Sulfur". Package id `in.paresh.leap_ui` stays (installs update in place; a change would
   reset the stored token).
 - Build Flutter from PowerShell, not bash (see Build notes).
@@ -36,6 +41,75 @@ STATUS.bak-*.md files; do not work from them.
   Log: data\backend_api.log. Run tests from `backend/`.
 
 ## Done (built and verified)
+
+### Order-path alerts and stop sizing (6 Dec 2026, deployed 06:25 IST)
+- Matcher failures are recorded per order and shown in `GET /alerts` as `matcher_failures` (instrument,
+  error, count, first and last time). One order failing no longer stops the others on that snapshot. The
+  entry clears on that order's next good snapshot, and entries for orders that are no longer active are
+  dropped. The first failure per order writes one `MATCH_FAILED` audit row (durable, no row per tick).
+- Exit All Now refuses on a stale feed (`409 FEED_STALE`) and cancels nothing — the market-buy gate.
+- A stop armed from a pending stop, or set without a quantity, follows later buy fills of the same entry
+  (`orders.qty_follows_fill`, audited `STOP_RESIZED`). A quantity the user sets or edits pins it, so a
+  deliberate partial stop is never resized. Growth applies only while the stop is WAITING_TRIGGER.
+- `GET /alerts` gains `expired_exits`: a DAY sell that expired at the latest 15:30 cutoff while shares are
+  still open and nothing protects them. Today's expiries only: empty again at the next trading day's cutoff,
+  or sooner if the position is closed or protected. `origin` is NEXT_SESSION_EXIT or DAY_SELL.
+- The cached last book is dropped on a feed reconnect and when a new token starts, so depth from before an
+  outage cannot fill an exit. Per-instrument book age is not gated: a quiet symbol holds an old book while
+  the feed is alive, and gating it would refuse normal exits.
+- Live data: the last active `stop_rules` row (`sr_4a71db73`, trade `tr_e74c5593`, CLOSED, no shares) retired
+  with `superseded_by=RETIRED_CLOSED_TRADE` and an audit row; no SL order was needed. No runtime code reads
+  `stop_rules` — only the already-gated one-time migration. Backup
+  `data/backup/paper-before-stop-rule-retire-20261206-053820.db`.
+- Code: `backend/app/api.py`, `backend/app/store/store.py`, `backend/app/store/sell_legs.py`,
+  `backend/app/store/schema.sql`; tests `backend/tests/test_ops_alerts.py` (13). Suite 343 pass.
+- Deployed 6 Dec 06:25 IST: the four files above plus `backend/app/engine/risk.py`, then `leap` restarted
+  (token loaded from the algo file, feed runner up). Backups of the replaced files:
+  `~/leap/backend-backup-20261206/` on the VM. The column migration ran at connect (`qty_follows_fill`
+  present, `PRAGMA foreign_key_check` clean). Served checks: `/alerts` returns the new keys; the readout
+  carries `realised_gross` at 2 decimals.
+
+### Volume portfolio (6 Dec 2026, deployed 10:05 IST)
+- A fourth portfolio **Volume**, ₹5,00,000, plus a fourth watchlist of the same name. Both are created at
+  startup; the app's watchlist tabs, portfolio tabs and Journal dropdown carry it (Volume is the fourth).
+- Slot cap lives on the row: `portfolios.max_positions` (nullable, `ALTER TABLE` migration; existing
+  portfolios get NULL). Volume is created with 5; the other three have none.
+- Slots in use = a trade holding shares, or a trade with a working buy and no fill. An abandoned trade
+  (created, never filled, no working order) does not count; a fully exited trade frees its slot. Buying
+  more of an existing trade is a second order on the same trade, never a new slot.
+- `POST /trades` refuses a sixth new position in Volume (`409`: "Volume already has 5 of 5 positions
+  open"). The order sheet shows `Slots in Volume: 3 of 5`, and when full it is the backend's reason that
+  it shows; a new-position buy is disabled.
+- `GET /portfolios` returns `max_positions`; the readout returns `slots_used` and `slots_limit`.
+- `_watchlist_keys()` now also subscribes instruments with a **held position**, so a symbol removed from
+  every list keeps its mark (and the portfolio keeps its value) after a backend restart. Before this, the
+  mark survived only until the next restart.
+- No quantity prefill (owner's decision): he types the quantity, and the funds line disables the order
+  when free cash cannot cover it. No 1% risk sizing for this portfolio. No volume data in the app —
+  Chartink stays the scanner; no new exit types.
+- Code: `backend/app/api.py`, `backend/app/store/store.py`, `backend/app/store/schema.sql`,
+  `backend/app/engine/risk.py`; tests `backend/tests/test_volume_portfolio.py` (9). Backend 357 pass.
+  App: `watchlist_page.dart`, `order_sheet.dart`, `screens_more.dart`, `theme.dart`; Flutter 17 pass,
+  analyze clean.
+- Deployed 6 Dec 10:05 IST: `api.py`, `engine/risk.py`, `store/store.py`, `store/schema.sql`; `leap` restarted.
+  Backups in `~/leap/backend-backup-20261206b/`. Verified on the live DB: `Volume` portfolio at ₹5,00,000 with
+  `max_positions` 5 (others NULL), a `Volume` watchlist, readout `slots_used 0 / slots_limit 5`, column added,
+  foreign keys clean. APK rebuilt and installed 10:07.
+
+### Pre-fill protection in the order sheet, and realised P&L on Analytics (6 Dec 2026, deployed)
+- `GET /orders` and `GET /trades/{id}` now carry `stop`: the trade's protection as the app shows it —
+  an active stop-loss (`state: ORDER`) or one set before the entry fills (`state: PENDING_ENTRY`), null
+  when there is none. One lookup per distinct trade in the order list, not per order.
+- The order-edit sheet (unfilled buys) shows a Protection card with the rule and price, and lets the stop
+  be set or changed there through `POST /trades/{id}/stops`; the planned entry is the order's own limit
+  (or trigger) price. Before the fill this is the pending stop, after it a stop-loss sell.
+- `GET /portfolios/{id}/readout` gains `realised_gross`: the portfolio's realised figure, summed in
+  `Decimal` from the cached per-trade values (partial exits included). The Analytics screen shows it.
+- Code: `backend/app/api.py`, `backend/app/engine/risk.py`; tests `backend/tests/test_trade_reads.py` (5).
+  App: `leap_ui/lib/order_sheet.dart`, `screens_more.dart`, `api.dart`; `test/api_test.dart` (1 new).
+  Backend suite 348 pass, Flutter 17 pass, `flutter analyze` clean.
+- APK rebuilt and installed 6 Dec 06:31 (`adb install -r`, package `in.paresh.leap_ui`, kept). Not yet opened
+  on the phone, so the protection card is unverified on screen.
 
 ### VM checks (4 Dec 2026)
 - Test-trade cleanup 4 Dec: 5 PENDING test trades with no executions deleted from `paper.db` (backup
@@ -173,18 +247,20 @@ STATUS.bak-*.md files; do not work from them.
 ## Pending: build (v2)
 1. **Trailing stop, 1% trail.** Decided 28 Nov 2026. Stop follows the high-water mark at 1% below it, moves
    up only, each move stored as a new version. Not built.
-2. **Volume Scans portfolio.** Deferred. Planned: BTST and DAY orders, 5-slot cap. Not built.
-3. **Ledger screen.** Planned with the profile menu. Not built.
-4. **Charges model.** All P&L is gross in v1. Charges to be added later.
-5. **Stop protection on the Positions card only.** Decided 28 Nov 2026: a stop set before entry is shown in the
-   order-edit sheet, not on Orders. The pre-entry view in the edit sheet is to confirm.
-6. **Migrating existing stop rows.** Undecided: convert each old stop to an SL order, or keep the old rows as
-   legacy and apply the new model to new trades only.
-7. **Alerts by push notification.** Alerts are API and in-app only. Not decided.
+2. **Ledger screen.** Planned with the profile menu. Not built.
+3. **Charges model.** All P&L is gross in v1. Charges to be added later.
+4. **Alerts by push notification (FCM).** Owner decided 6 Dec: alerts reach him in the app, and FCM is the
+   push build. Alerts are API and in-app only until it exists.
+5. **Custom watchlists (design agreed 6 Dec, not built).** Lists become rows the user creates in the app;
+   only Momentum, Value, Swing and Volume stay permanent (their portfolios depend on the names). Add a
+   `portfolio_id` to each watchlist row so the order sheet opens on a remembered portfolio (a new list
+   inherits the last one used); the four built-ins point at their own. No rename for now; delete with a
+   confirmation. Symbol search `GET /instruments/search?q=` over the NSE master (symbol + company name,
+   prefix first, ~8 hits) feeds the add dialog. No new portfolios from the app.
 
 ## Accepted v1 gaps (agreed; not scheduled)
-- A buy that fills in parts arms the stop on the first fill only.
-- A DAY next-open limit unfilled at 15:30 expires, leaving the position unprotected.
+- Two v1 gaps are fixed in code (6 Dec) but not yet running on the VM: a buy filling in parts left later
+  fills unprotected, and a next-open DAY limit unfilled at 15:30 expired with no warning.
 - The last-book cache is in memory: the first exit after a backend restart waits for a fresh book.
 - Market-buy cash check uses the last book; a live fill is not yet verified.
 - Alerts are API-only.
@@ -258,7 +334,11 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - Open-risk warning at 5% of equity; warnings never block orders in v1.
 - Trigger BUY: basis is LTP; limit at or above trigger; below trigger is rejected (app greys the button).
 - Stop-loss rows in `stop_rules` are read-only history from before 25 Nov 2026.
-- Stop protection is shown on the Positions card only (not on Orders).
+- Volume (scan) portfolio, owner 6 Dec 2026: ₹5,00,000, five slots, about ₹1 lakh per position, no 1% risk
+  sizing, no quantity prefill (he types it), holding period free. The five-slot cap is enforced at trade
+  creation through `portfolios.max_positions` (5 for Volume, NULL elsewhere).
+- Stop protection is shown on the Positions card. The order-edit sheet of an unfilled buy shows it too and
+  can set or change it (6 Dec 2026); Orders still shows no stop column.
 - Watchlist footer shows 'As of' the newest trade time of the list (decided 28 Nov). No time under any card.
 - Average fill price: computed by the backend on read from `executions` (no stored column). 2 decimals, half-up,
   partial fills included, string in the JSON. Owner decision, 4 Dec 2026.

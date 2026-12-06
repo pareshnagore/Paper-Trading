@@ -4,6 +4,47 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ---
 
+## Paper-trading session, 6 Dec 2026 (Chat 14: alert gaps on the order path, exit-all gate, stop sizing, legacy stop row)
+
+Owner picked items 2, 3, 4, 5 and 12 from the 4 Dec to-do. All five are built and tested on the PC. **Not deployed** (owner: deploy later).
+
+**Built (backend):**
+- Matcher alerting: `match_instrument` applies each active order in its own try/except. A failure is recorded per order (instrument, error, count, first and last time) and the remaining orders still match that snapshot. `GET /alerts` returns `matcher_failures`; an entry clears on that order's next successful snapshot, and any entry whose order is no longer active is dropped. The first failure per order writes one `MATCH_FAILED` audit row: durable evidence, without a row per failing tick.
+- Exit All Now: refuses on a stale feed (`409 FEED_STALE`) and cancels nothing — the same gate market buy uses.
+- Multi-fill stops: new `orders.qty_follows_fill` column, added by an idempotent `ALTER TABLE` migration. A stop armed from a pending stop, or set without a quantity, follows later buy fills of the same entry (`STOP_RESIZED`). A quantity the user set or edited pins the stop, so a deliberate partial stop is never resized. Growth applies only while the stop is WAITING_TRIGGER, never to a fired stop that is retrying on thin books.
+- Expired exits: `GET /alerts` returns `expired_exits` — a DAY sell that expired at the latest 15:30 cutoff while shares are still open and nothing protects them. `origin` is NEXT_SESSION_EXIT or DAY_SELL, and `unfilled_qty` is included. Owner's rule: today's expiries only. The list empties at the next trading day's cutoff, and sooner if the position is closed or protected.
+- Feed gap: the cached last book is dropped on a reconnect and when a new token starts, so depth from before an outage can never fill an exit. Per-instrument book age is deliberately not gated: a quiet symbol holds an old book while the feed is alive, and gating it would refuse normal exits.
+
+**Decided (owner, 6 Dec):**
+- The expired-exit alert, and alerts generally, reach him in the app; the push build is FCM (to-do item 13), not a cron job or Telegram. Until FCM exists the alerts are API and in-app only.
+- Legacy stop rows: the single active `stop_rules` row (`sr_4a71db73`, trade `tr_e74c5593`) sat on a CLOSED trade with no shares, and no runtime code reads `stop_rules` any more (only the already-gated one-time migration). No SL order was needed; the row was retired with `superseded_by=RETIRED_CLOSED_TRADE` and an audit row. Backup: `data/backup/paper-before-stop-rule-retire-20261206-053820.db`.
+- `docs/to-do.md` was a temporary working file; STATUS and this log are the record.
+
+**Tests:** backend 348 pass on the PC (330 before). 18 new tests in `tests/test_ops_alerts.py` and `tests/test_trade_reads.py`; Flutter 17 pass, `flutter analyze` clean.
+
+**Batch B (same session):**
+- `GET /orders` and `GET /trades/{id}` carry `stop`: an active stop-loss, or one set before the entry fills.
+- The order-edit sheet of an unfilled buy shows a Protection card (rule, price, state) and can set or change
+  the stop through the existing stops route, using the order's limit or trigger price as the planned entry.
+- The portfolio readout carries `realised_gross`; Analytics shows it per portfolio.
+- APK rebuilt and installed 6 Dec 06:31 (`adb install -r`, same package). Phone checks of the protection card,
+  Alerts, Journal and Analytics still to do.
+
+**Volume portfolio (same session):**
+- Fourth portfolio `Volume` (5,00,000) and a fourth watchlist of the same name, both created at startup; app tabs and the Journal dropdown carry it.
+- `portfolios.max_positions` (nullable, ALTER migration). Volume = 5, others NULL. Slots = a held position or a working buy; an abandoned trade does not count and an exit frees the slot.
+- `POST /trades` refuses the sixth new position in Volume; the order sheet shows `Slots 3 of 5` and disables a new-position buy when full.
+- No quantity prefill and no 1% sizing for this portfolio (owner): he types the qty and the funds line blocks an unfunded order. No volume data in the app; Chartink stays the scanner.
+- `_watchlist_keys()` now subscribes instruments with a held position too, so a symbol removed from every list keeps its mark after a backend restart. The Anantraj mark survived only because the backend itself had not been restarted.
+- Tests: 9 new in `tests/test_volume_portfolio.py`; backend 357 pass.
+- User-created custom watchlists were designed and parked: recorded in STATUS as a pending item.
+
+**Open:**
+- Deployed 6 Dec 10:05 IST (backend) and 10:07 (APK). Live checks: Volume portfolio ₹5,00,000 with `max_positions` 5, Volume watchlist present, readout `slots 0 of 5`, migration clean.
+- Not opened on the phone yet, so the fourth tab, the slot line and the disabled-when-full state are unverified on screen.
+- Side hooks (trigger, candle, stop) still log failures only. The trigger-hook alert belongs to the alert batch.
+- Rest of the list: trailing stop 1%, ledger, charges model, FCM push, custom watchlists (design agreed).
+
 ## Paper-trading session, 5 Dec 2026 (algo HTTP retry and timeouts; 4 Dec EOD check)
 
 **4 Dec EOD and minute runs (checked, 4 Dec logs only):**
