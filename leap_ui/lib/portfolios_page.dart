@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'format.dart';
 import 'order_sheet.dart' show kPortfolios;
 import 'theme.dart';
 
 /// Portfolios: one card per portfolio with capital in use, total capital, return/ROI and the
-/// number of open positions. All figures are gross (charges excluded, v1).
+/// number of open positions. Return and ROI are net of the broker's charges.
 class PortfoliosPage extends StatefulWidget {
   const PortfoliosPage({super.key, required this.api});
   final Api api;
@@ -86,7 +87,7 @@ class _PortfolioCard extends StatelessWidget {
     final initial = _num(s['initial_capital']);
     final used = _num(s['used_capital']);
     final equity = _num(s['equity']);
-    final pnl = s['total_pnl_gross'] as String?;
+    final pnl = s['total_pnl_net'] as String?;
     final roi = s['roi_pct'] as String?;
     final unvalued = s['unvalued'] == true;
     final positions = s['positions'] as int? ?? 0;
@@ -94,7 +95,6 @@ class _PortfolioCard extends StatelessWidget {
         ? (used / initial).clamp(0.0, 1.0)
         : 0.0;
     final pnlNum = pnl == null ? null : double.tryParse(pnl);
-    final pnlValue = pnlNum ?? 0.0;
     final pnlColor = pnlNum == null
         ? scheme.onSurfaceVariant
         : (pnlNum >= 0 ? Brand.buy : Brand.sell);
@@ -121,10 +121,10 @@ class _PortfolioCard extends StatelessWidget {
             const SizedBox(height: 14),
             Row(children: [
               Expanded(
-                child: _Stat(label: 'Used capital', value: _inr(used), sub: 'of ${_inr(initial)}'),
+                child: _Stat(label: 'Used capital', value: inr(used), sub: 'of ${inr(initial)}'),
               ),
               Expanded(
-                child: _Stat(label: 'Equity', value: _inr(equity), sub: 'cash + marks'),
+                child: _Stat(label: 'Equity', value: inr(equity), sub: 'cash + marks'),
               ),
             ]),
             const SizedBox(height: 12),
@@ -147,9 +147,11 @@ class _PortfolioCard extends StatelessWidget {
                   label: 'Return',
                   value: pnlNum == null
                       ? '—'
-                      : '${pnlValue >= 0 ? '+' : ''}${_inr(pnlValue)}',
+                      : signedInr(pnl),
                   valueColor: pnlColor,
-                  sub: unvalued ? 'some positions have no fresh mark' : 'gross, realised + open',
+                  sub: unvalued
+                      ? 'some positions have no fresh mark'
+                      : 'net of ${inr(s['charges_total'])} charges',
                 ),
               ),
               Expanded(
@@ -157,7 +159,7 @@ class _PortfolioCard extends StatelessWidget {
                   label: 'ROI',
                   value: roi == null ? '—' : '$roi%',
                   valueColor: pnlColor,
-                  sub: 'on total capital',
+                  sub: 'on total capital, net',
                 ),
               ),
             ]),
@@ -198,24 +200,3 @@ class _Stat extends StatelessWidget {
 
 double? _num(Object? v) => v == null ? null : double.tryParse(v.toString());
 
-String _inr(double? v) {
-  if (v == null) return '—';
-  final neg = v < 0;
-  final whole = v.abs().toStringAsFixed(0);
-  // Indian grouping: last three digits, then pairs.
-  String grouped;
-  if (whole.length <= 3) {
-    grouped = whole;
-  } else {
-    final last3 = whole.substring(whole.length - 3);
-    var rest = whole.substring(0, whole.length - 3);
-    final parts = <String>[];
-    while (rest.length > 2) {
-      parts.insert(0, rest.substring(rest.length - 2));
-      rest = rest.substring(0, rest.length - 2);
-    }
-    if (rest.isNotEmpty) parts.insert(0, rest);
-    grouped = '${parts.join(',')},$last3';
-  }
-  return '${neg ? '-' : ''}₹$grouped';
-}

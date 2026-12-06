@@ -378,15 +378,21 @@ class _AlertsPageState extends State<AlertsPage> {
           if (a == null && _error == null)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
           if (a != null) ...[
+            _section('Open position with no stop', a['unprotected_positions'] as List,
+                (r) => 'trade ${r['trade_id']}  holding ${r['open_qty']} shares  — no stop set'),
+            _section('Exit order expired at 15:30, position unprotected', a['expired_exits'] as List,
+                (r) => 'trade ${r['trade_id']}  ${r['unfilled_qty']} of ${r['qty']} unfilled'
+                    '  (${r['origin']})  holding ${r['open_qty']}'),
             _section('Stop triggered, no bid book (no exit placed)', a['no_book_exits'] as List,
-                (r) => 'trade ${r['trade_id']}  ${r['status']}  ${r['detail'] ?? ''}'),
+                (r) => 'trade ${r['trade_id']}  ${r['sl_kind']}  filled ${r['filled_qty']}/${r['qty']}'),
             _section('Daily stop waiting for official close', a['pending_eod_confirmation'] as List,
-                (r) => 'trade ${r['trade_id']}  ${r['detail'] ?? ''}'),
+                (r) => 'trade ${r['trade_id']}  ${r['eod_pending_date'] ?? ''}'),
             _section('Exit partly filled (remainder cancelled)', a['unfilled_remainders'] as List,
                 (r) => '${r['side']} ${r['qty']} filled ${r['filled_qty']}  ${r['reason'] ?? ''}'),
-            if ((a['no_book_exits'] as List).isEmpty &&
-                (a['pending_eod_confirmation'] as List).isEmpty &&
-                (a['unfilled_remainders'] as List).isEmpty)
+            _section('Order not being processed', a['matcher_failures'] as List,
+                (r) => 'order ${r['order_id']}  ${r['instrument_key'] ?? ''}  ${r['error'] ?? ''}'
+                    '  (${r['count']}x)'),
+            if (_empty(a))
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
                 child: Text('Nothing needs attention.'),
@@ -396,6 +402,15 @@ class _AlertsPageState extends State<AlertsPage> {
       ),
     );
   }
+
+  static bool _empty(Map<String, dynamic> a) => [
+        'unprotected_positions',
+        'expired_exits',
+        'no_book_exits',
+        'pending_eod_confirmation',
+        'unfilled_remainders',
+        'matcher_failures',
+      ].every((k) => (a[k] as List? ?? const []).isEmpty);
 
   Widget _section(String title, List items, String Function(Map<String, dynamic>) line) {
     if (items.isEmpty) return const SizedBox.shrink();

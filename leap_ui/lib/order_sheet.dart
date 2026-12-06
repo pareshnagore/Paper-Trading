@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'format.dart';
 
 const kPortfolios = ['Momentum', 'Value', 'Swing', 'Volume'];
 
@@ -117,12 +118,12 @@ class _OrderSheetState extends State<OrderSheet> {
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Funds needed ≈ ₹${need.toStringAsFixed(0)}',
+        Text('Funds needed ≈ ${inr(need)}',
             style: TextStyle(fontWeight: FontWeight.w700, color: color)),
         Text(
           free == null
               ? 'Free cash unavailable'
-              : 'Available in $_portfolio: ₹${free.toStringAsFixed(0)}'
+              : 'Available in $_portfolio: ${inr(free)}'
                   '${ratio == null ? '' : ' · ${(ratio * 100).toStringAsFixed(1)}% used'}',
           style: TextStyle(fontSize: 12, color: color),
         ),

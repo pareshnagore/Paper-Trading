@@ -203,6 +203,11 @@ class Api {
   Future<Map<String, dynamic>> alerts() async =>
       Map<String, dynamic>.from(await _get('/alerts'));
 
+  /// Cash ledger for one portfolio: opening capital, fills and charges, with a running balance.
+  Future<Map<String, dynamic>> ledger(String portfolioId, {int limit = 100}) async =>
+      Map<String, dynamic>.from(
+          await _get('/ledger', {'portfolio_id': portfolioId, 'limit': '$limit'}));
+
   Future<List<Map<String, dynamic>>> trades(String portfolioId) async =>
       _list(await _get('/trades', {'portfolio_id': portfolioId}));
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'exit_ticket.dart';
+import 'format.dart';
 import 'order_sheet.dart' show kPortfolios;
 import 'theme.dart';
 
@@ -265,7 +266,7 @@ class _ClosedCard extends StatelessWidget {
         : (trade['instrument_key'] as String? ?? '—');
     final closedMs = trade['closed_at_ms'] as int?;
     final openedMs = trade['opened_at_ms'] as int?;
-    final pnl = double.tryParse('${trade['realised_gross'] ?? 0}') ?? 0;
+    final pnl = double.tryParse('${trade['realised_net'] ?? 0}') ?? 0;
     final pnlColor = pnl > 0 ? Brand.buy : (pnl < 0 ? Brand.sell : scheme.outline);
     final exitHow = trade['exit_how'] as String?;
     const tabular = [FontFeature.tabularFigures()];
@@ -302,11 +303,21 @@ class _ClosedCard extends StatelessWidget {
                         TagChip(label: 'Held ${_holdLabel(openedMs, closedMs)}', color: scheme.outline),
                     ]),
                     const SizedBox(height: 12),
-                    _Metric(
-                        label: 'Realised P&L (gross)',
-                        value: _signed(pnl),
-                        tabular: tabular,
-                        color: pnlColor),
+                    Row(children: [
+                      _Metric(
+                          label: 'Gross',
+                          value: signedInr(trade['realised_gross']),
+                          tabular: tabular),
+                      _Metric(
+                          label: 'Charges',
+                          value: inr(trade['charges']),
+                          tabular: tabular),
+                      _Metric(
+                          label: 'Net',
+                          value: signedInr(trade['realised_net']),
+                          tabular: tabular,
+                          color: pnlColor),
+                    ]),
                   ],
                 ),
               ),
@@ -334,11 +345,6 @@ String _holdLabel(int openedMs, int closedMs) {
   final days = _ist(closedMs).difference(_ist(openedMs)).inDays;
   if (days == 0) return 'same day';
   return days == 1 ? '1 day' : '$days days';
-}
-
-String _signed(double v) {
-  final s = v.abs().toStringAsFixed(2);
-  return v > 0 ? '+$s' : (v < 0 ? '-$s' : s);
 }
 
 class _Metric extends StatelessWidget {
