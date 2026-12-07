@@ -15,18 +15,10 @@ from app.engine.matching import DepthSnapshot, Level, OrderType, Side
 from app.store import ledger
 from app.store import sell_legs as sl
 from app.store import store as st
+from tests.conftest import KEY
 
-KEY = "NSE_EQ|INE002A01018"
 TS = 1_800_000_000_000
 OPEN = datetime(2026, 11, 26, 9, 15)  # a plain session-open for the next-session tests
-
-
-@pytest.fixture()
-def conn(tmp_path):
-    c = st.connect(tmp_path / "paper.db")
-    st.register_instrument(c, KEY, "NSE", "RELIANCE", D("0.05"))
-    yield c
-    c.close()
 
 
 def _trade(conn):

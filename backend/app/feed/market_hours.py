@@ -73,41 +73,40 @@ def session_close(dt: datetime) -> datetime:
     return datetime.combine(local.date(), CLOSE_T, tzinfo=IST)
 
 
+def walk_to(local: datetime, target: time, *, strict: bool, forward: bool = True,
+            days: int = 366) -> datetime:
+    """First trading-day datetime at `target` after (strict) or at-or-after `local`.
+
+    One walk behind every open/close lookup: forward for "next", backward for "last", with a day
+    bound so a missing calendar raises instead of spinning.
+    """
+    step = timedelta(days=1) if forward else timedelta(days=-1)
+    d = local.date()
+    for _ in range(days):
+        if is_trading_day(d):
+            cand = datetime.combine(d, target, tzinfo=IST)
+            # Forward looks for the first one after `local`, backward the last one before it;
+            # strict means the boundary itself does not count.
+            if forward:
+                ok = cand > local if strict else cand >= local
+            else:
+                ok = cand < local if strict else cand <= local
+            if ok:
+                return cand
+        d += step
+    raise RuntimeError(f"no trading day found within {days} days; calendar missing")
+
+
 def last_cutoff_before(dt: datetime) -> datetime:
     """Most recent 15:30 IST trading-day close that is <= dt."""
-    local = _to_ist(dt)
-    d = local.date()
-    for _ in range(366):
-        if is_trading_day(d):
-            cut = datetime.combine(d, CLOSE_T, tzinfo=IST)
-            if cut <= local:
-                return cut
-        d -= timedelta(days=1)
-    raise RuntimeError("no trading day found within a year; calendar missing")
+    return walk_to(_to_ist(dt), CLOSE_T, strict=False, forward=False)
 
 
 def next_cutoff_after(dt: datetime) -> datetime:
     """First 15:30 IST trading-day close strictly after dt."""
-    local = _to_ist(dt)
-    d = local.date()
-    for _ in range(366):
-        if is_trading_day(d):
-            cut = datetime.combine(d, CLOSE_T, tzinfo=IST)
-            if cut > local:
-                return cut
-        d += timedelta(days=1)
-    raise RuntimeError("no trading day found within a year; calendar missing")
+    return walk_to(_to_ist(dt), CLOSE_T, strict=True)
 
 
 def next_open(dt: datetime) -> datetime:
     """The next 09:15 IST opening strictly after dt (dt may be in session)."""
-    local = _to_ist(dt)
-    d = local.date()
-    if is_trading_day(d) and local.time() < OPEN_T:
-        return datetime.combine(d, OPEN_T, tzinfo=IST)
-    d += timedelta(days=1)
-    for _ in range(366):
-        if is_trading_day(d):
-            return datetime.combine(d, OPEN_T, tzinfo=IST)
-        d += timedelta(days=1)
-    raise RuntimeError("no trading day found within a year; calendar missing")
+    return walk_to(_to_ist(dt), OPEN_T, strict=True)

@@ -18,7 +18,6 @@ from decimal import Decimal
 
 from app.engine.matching import OrderType, Side
 
-ACTIVE = ("PENDING", "PARTIALLY_FILLED")
 D0 = Decimal("0")
 
 
@@ -43,19 +42,10 @@ def portfolio_cash(conn, portfolio_id: str) -> Decimal:
     return cash
 
 
-def trade_book(conn, trade_id: str) -> tuple[int, Decimal | None, Decimal, int | None]:
-    """Replay a trade's executions in order with the moving-average cost method.
-
-    Returns (open_qty, avg_cost, realised_gross, closed_at_ms):
-    - a buy raises the average cost of the shares held;
-    - a sell realises (sell price - average cost) x qty and keeps the average unchanged;
-    - closed_at_ms is the sell that took the position to zero, None while any shares are held.
-    Single source for position, P&L and trade status (store.sync_trade).
-    """
+def _replay(rows) -> tuple[int, Decimal | None, Decimal, int | None]:
+    """Moving-average replay over one trade's executions, in order. The only implementation."""
     pos, avg, realised, closed_at = 0, D0, D0, None
-    for side, price, qty, ts in conn.execute(
-        "SELECT side, price, qty, created_at_ms FROM executions WHERE trade_id = ? ORDER BY id",
-        (trade_id,)):
+    for side, price, qty, ts in rows:
         p = Decimal(price)
         if side == Side.BUY.value:
             avg = (avg * pos + p * qty) / (pos + qty)
@@ -69,6 +59,34 @@ def trade_book(conn, trade_id: str) -> tuple[int, Decimal | None, Decimal, int |
     if pos <= 0:
         return 0, None, realised, closed_at
     return pos, avg.quantize(Decimal("0.0001")), realised, None
+
+
+def trade_book(conn, trade_id: str) -> tuple[int, Decimal | None, Decimal, int | None]:
+    """Replay a trade's executions in order with the moving-average cost method.
+
+    Returns (open_qty, avg_cost, realised_gross, closed_at_ms):
+    - a buy raises the average cost of the shares held;
+    - a sell realises (sell price - average cost) x qty and keeps the average unchanged;
+    - closed_at_ms is the sell that took the position to zero, None while any shares are held.
+    Single source for position, P&L and trade status (store.sync_trade).
+    """
+    return _replay(conn.execute(
+        "SELECT side, price, qty, created_at_ms FROM executions WHERE trade_id = ? ORDER BY id",
+        (trade_id,)))
+
+
+def books_for(conn, trade_ids: list[str]) -> dict[str, tuple]:
+    """The same books for many trades, in one query instead of one per trade."""
+    if not trade_ids:
+        return {}
+    ids = list(dict.fromkeys(trade_ids))
+    marks = ",".join("?" * len(ids))
+    rows: dict[str, list] = {tid: [] for tid in ids}
+    for tid, side, price, qty, ts in conn.execute(
+            f"SELECT trade_id, side, price, qty, created_at_ms FROM executions "
+            f"WHERE trade_id IN ({marks}) ORDER BY id", tuple(ids)):
+        rows[tid].append((side, price, qty, ts))
+    return {tid: _replay(rs) for tid, rs in rows.items()}
 
 
 def position(conn, trade_id: str) -> tuple[int, Decimal | None]:

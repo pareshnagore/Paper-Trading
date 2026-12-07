@@ -31,23 +31,17 @@ RETRY_S = 300.0
 
 def next_run_at(now: datetime) -> datetime:
     """Next 16:30 IST on a trading day, strictly after now."""
-    local = now.astimezone(mh.IST)
-    d = local.date()
-    for _ in range(400):
-        if mh.is_trading_day(d):
-            cand = datetime.combine(d, EOD_TIME, tzinfo=mh.IST)
-            if cand > local:
-                return cand
-        d += timedelta(days=1)
-    raise RuntimeError("no trading day found; calendar missing")
+    return mh.walk_to(now.astimezone(mh.IST), EOD_TIME, strict=True, days=400)
 
 
 class EodScheduler:
-    def __init__(self, paper_db: str | Path, eod_db: str | Path, instruments: list[str],
+    def __init__(self, paper_db: str | Path, eod_db: str | Path, instruments,
                  token_getter) -> None:
         self.paper_db = str(paper_db)
         self.eod_db = str(eod_db)
-        self.instruments = instruments
+        # A callable is resolved per run: a symbol added during the session must be collected
+        # tonight, not only after the next restart.
+        self._instruments = instruments
         self._token_getter = token_getter   # callable -> token or None (in-memory only)
         self.last_run: dict | None = None
 
@@ -58,7 +52,8 @@ class EodScheduler:
             self.last_run = {"trade_date": trade_date, "skipped": "no token set"}
             log.warning("EOD skipped for %s: no token set", trade_date)
             return self.last_run
-        collected = intraday_job.run_eod(self.eod_db, self.instruments, trade_date, token, now=now)
+        symbols = self._instruments() if callable(self._instruments) else self._instruments
+        collected = intraday_job.run_eod(self.eod_db, symbols, trade_date, token, now=now)
         ts_ms = int(now.timestamp() * 1000)
         stops = {}
         conn = st.connect(self.paper_db)

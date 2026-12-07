@@ -48,6 +48,18 @@ def pending_stop(conn, trade_id: str):
     return conn.execute("SELECT * FROM pending_stops WHERE trade_id = ?", (trade_id,)).fetchone()
 
 
+def protected_trades(conn) -> set[str]:
+    """Trade ids that have protection, for screens that only ask whether a trade has any.
+
+    Same rule as current_stop(), answered for every trade at once.
+    """
+    marks = ",".join("?" * len(ACTIVE_SELL))
+    rows = conn.execute(
+        f"SELECT DISTINCT trade_id FROM orders WHERE sl_kind IS NOT NULL "
+        f"AND status IN ({marks}) UNION SELECT trade_id FROM pending_stops", ACTIVE_SELL)
+    return {r[0] for r in rows}
+
+
 def current_stop(conn, trade_id: str) -> dict | None:
     """The trade's protection as the app shows it: the active stop-loss sell, or the pending stop."""
     sl = active_sl(conn, trade_id)
@@ -92,24 +104,46 @@ def _insert(conn, trade_id: str, side: str, otype: str, qty: int, limit: Decimal
 
 # ---------- stop placement ----------
 
+def check_not_breached(kind: str, trigger: Decimal, last_price: Decimal | None,
+                       open_qty: int) -> None:
+    """Refuse a stop that is already breached on a position we hold.
+
+    A stop at or above the last price fires on the very next tick: that is an instant market
+    exit, not protection. Only the intraday rules are measured against the last price; the
+    daily rule is measured against the official close instead (see the EOD scheduler).
+    """
+    if open_qty <= 0 or last_price is None:
+        return
+    if kind in (sp.INTRADAY, sp.CANDLE15) and trigger >= last_price:
+        raise sp.StopError(f"stop {trigger} is at or above the last price {last_price}: "
+                           "it would fire at once")
+
+
 def validate(conn, trade_id: str, kind: str, trigger: Decimal,
-             planned_entry: Decimal | None = None) -> None:
-    """Refuse a stop that the rules do not allow. Writes nothing."""
+             planned_entry: Decimal | None = None,
+             last_price: Decimal | None = None) -> None:
+    """Refuse a stop that the rules do not allow. Writes nothing.
+
+    `last_price` is the live last traded price when the caller has one; without it the
+    already-breached check cannot run (no book loaded yet).
+    """
     if kind not in sp.KINDS:
         raise sp.StopError(f"unsupported stop kind {kind}")
     ref = _reference(conn, trade_id, planned_entry)
     initial = active_sl(conn, trade_id) is None and pending_stop(conn, trade_id) is None
     sp.validate_stop(kind, trigger, ref, initial=initial)
+    check_not_breached(kind, trigger, last_price, ledger.position(conn, trade_id)[0])
 
 
 def set_stop(conn, trade_id: str, kind: str, trigger: Decimal,
-             planned_entry: Decimal | None = None, qty: int | None = None) -> dict:
+             planned_entry: Decimal | None = None, qty: int | None = None,
+             last_price: Decimal | None = None) -> dict:
     """Protect a trade. Before the fill: a pending stop. After the fill: a stop-loss sell.
 
     Replacing an active stop-loss cancels it (reason STOP_REPLACED) and inserts the new one, so
     each version is its own order row. The new quantity defaults to the free shares.
     """
-    validate(conn, trade_id, kind, trigger, planned_entry)
+    validate(conn, trade_id, kind, trigger, planned_entry, last_price)
     open_q, _ = ledger.position(conn, trade_id)
     old = active_sl(conn, trade_id)
     if old is not None and old["breached_on"] is not None:
@@ -351,7 +385,7 @@ def exit_all(conn, trade_id: str) -> dict:
 
 def edit_sell(conn, order_id: str, qty: int, *, kind: str, validity: str = "GTC",
               limit: Decimal | None = None, sl_kind: str | None = None,
-              trigger: Decimal | None = None) -> dict:
+              trigger: Decimal | None = None, last_price: Decimal | None = None) -> dict:
     """Edit an active sell. kind is LIMIT, MARKET or SL (SL needs sl_kind and trigger).
 
     Rules: qty is checked against the free shares (other sells are never changed). A partly
@@ -398,6 +432,12 @@ def edit_sell(conn, order_id: str, qty: int, *, kind: str, validity: str = "GTC"
         new_status = o["status"]
     if qty <= 0 or qty < filled:
         raise ValueError(f"qty must be at least the filled quantity {filled}")
+
+    if kind == "SL" and trigger is not None and str(trigger) != o["trigger_price"]:
+        # Same guard as setting a stop: sliding an existing stop up past the last price would
+        # fire it on the next tick, which is an exit nobody asked for on an edit. An unchanged
+        # trigger leaves the order exactly as risky as it already was, so it is not re-judged.
+        check_not_breached(sl_kind, trigger, last_price, ledger.position(conn, o["trade_id"])[0])
 
     open_q, _ = ledger.position(conn, o["trade_id"])
     free = open_q - ledger.reserved_qty(conn, o["trade_id"], exclude_order=order_id)

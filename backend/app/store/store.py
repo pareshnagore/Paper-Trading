@@ -25,11 +25,37 @@ def now_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
+# Paths whose schema and migrations have already been applied in this process. Every quote and
+# every request opens a connection; replaying the DDL and eight migration probes on each open was
+# pure bookkeeping on the hot path.
+_schema_ready: set[str] = set()
+
+
 def connect(db_path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), isolation_level=None)  # explicit BEGIN/COMMIT
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")  # per-connection, must be set every open
+    key = str(Path(db_path).resolve())
+    if key not in _schema_ready:
+        _ensure_schema(conn)
+        _schema_ready.add(key)
+    return conn
+
+
+def reset_schema_cache() -> None:
+    """Forget which paths are already migrated.
+
+    Only needed by tests that rewrite a schema behind the store's back (simulating an old
+    install); a running process never migrates the same file twice by design.
+    """
+    _schema_ready.clear()
+
+
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    """Create and migrate the schema. Idempotent, so running it twice is harmless."""
+    # WAL is a property of the database file, not the connection: setting it once is enough and
+    # it costs ~2.5 ms per attempt, which every open used to pay.
     conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     _migrate_stop_kinds(conn)
     _migrate_order_triggers(conn)
@@ -40,8 +66,7 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     _ensure_sl_index(conn)
     _migrate_trade_status(conn)
     from app.store import charges as charge_store
-    charge_store.backfill(conn)
-    return conn
+    charge_store.backfill(conn)  # one-time, flagged in schema_meta; fills charge themselves
 
 
 def _migrate_watchlist_position(conn: sqlite3.Connection) -> None:

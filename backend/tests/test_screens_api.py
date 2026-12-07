@@ -1,8 +1,7 @@
 """Reorder watchlists, fill time on orders, and the portfolio summary."""
 
-from decimal import Decimal
+from tests.conftest import KEY
 
-from tests.test_api import KEY, client  # noqa: F401  (fixture)
 
 
 def _trade(client, portfolio="Momentum", key=KEY, symbol="RELIANCE"):

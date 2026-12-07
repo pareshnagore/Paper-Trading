@@ -5,11 +5,11 @@ The cap is a rule on the portfolio row (`max_positions`), not a name check in co
 
 import sqlite3
 import time
-from decimal import Decimal as D
 
 from app import api
 from app.store import store as st
-from tests.test_api import KEY, RELIANCE_1442, _depth_body, client  # noqa: F401  (fixture)
+from tests.conftest import KEY, _depth_body
+from tests.test_matching import RELIANCE_1442
 
 
 def _body(portfolio="Volume"):
@@ -104,6 +104,7 @@ def test_max_positions_column_is_added_to_a_legacy_database(tmp_path):
     raw.execute("ALTER TABLE portfolios DROP COLUMN max_positions")
     raw.commit()
     raw.close()
+    st.reset_schema_cache()
 
     c = st.connect(db)
     try:

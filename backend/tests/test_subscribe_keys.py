@@ -1,7 +1,6 @@
 """Feed subscription must include watchlist symbols and every instrument with an active order."""
 
 from app import api
-from tests.test_api import KEY, client  # noqa: F401  (fixture)
 
 
 def test_keys_include_open_order_instrument_not_in_config(client):

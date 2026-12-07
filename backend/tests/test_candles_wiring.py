@@ -13,8 +13,8 @@ from app.engine.stop_wiring import StopWiring, official_close, run_daily_stops
 from app.feed import market_hours as mh
 from app.store import sell_legs as ss
 from app.store import store as st
+from tests.conftest import KEY
 
-KEY = "NSE_EQ|INE002A01018"
 T0 = int(datetime(2026, 11, 23, 10, 0, tzinfo=mh.IST).timestamp() * 1000)  # 10:00 is a bucket start
 
 

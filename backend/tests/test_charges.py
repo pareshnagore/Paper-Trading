@@ -18,9 +18,9 @@ from app.engine import risk as risk_engine
 from app.feed import market_hours as mh
 from app.store import charges as charge_store
 from app.store import store as st
+from tests.conftest import KEY
 
 D = Decimal
-KEY = "NSE_EQ|INE002A01018"
 
 
 def ms(day: str, hour: int) -> int:
@@ -120,14 +120,6 @@ def test_components_round_half_up():
 
 
 # ---------- store: charges on the fill path, cash and readouts ----------
-
-
-@pytest.fixture()
-def conn(tmp_path):
-    c = st.connect(tmp_path / "paper.db")
-    st.register_instrument(c, KEY, "NSE", "RELIANCE", D("0.05"))
-    yield c
-    c.close()
 
 
 @pytest.fixture()

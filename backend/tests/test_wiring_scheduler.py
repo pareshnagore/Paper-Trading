@@ -13,8 +13,8 @@ from app.feed.adapter import QuoteEvent, StatusEvent
 from app.feed.runner import FeedRunner
 from app.feed.freshness import IST_OFFSET_MS
 from app.eod import scheduler as sch
+from tests.conftest import KEY
 
-KEY = "NSE_EQ|INE002A01018"
 DAY = 86_400_000
 TODAY_0930 = 20_000 * DAY - IST_OFFSET_MS + 9 * 3600_000 + 30 * 60_000
 
@@ -131,6 +131,25 @@ def test_run_once_collects_then_evaluates_open_daily_stops(tmp_path, monkeypatch
     res = s.run_once("2026-11-23", datetime(2026, 11, 23, 16, 30, tzinfo=mh.IST))
     assert res["collected"] == {KEY: "SAVED"}
     assert list(res["stops"].values()) == ["BREACHED"]
+
+
+def test_instruments_are_resolved_on_every_run(tmp_path, monkeypatch):
+    """A symbol added during the session must be collected tonight, not after a restart."""
+    seen = []
+
+    def fake_run_eod(eod_db, instruments, trade_date, token, now=None):
+        seen.append(list(instruments))
+        return {}
+
+    monkeypatch.setattr(sch.intraday_job, "run_eod", fake_run_eod)
+    keys = [KEY]
+    s = sch.EodScheduler(tmp_path / "p.db", tmp_path / "e.db", lambda: list(keys),
+                         lambda: "t" * 40)
+    when = datetime(2026, 11, 23, 16, 30, tzinfo=mh.IST)
+    s.run_once("2026-11-23", when)
+    keys.append("NSE_EQ|INE009A01021")  # added to a watchlist during the day
+    s.run_once("2026-11-23", when)
+    assert seen == [[KEY], [KEY, "NSE_EQ|INE009A01021"]]
 
 
 def sqlite3_conn(path):

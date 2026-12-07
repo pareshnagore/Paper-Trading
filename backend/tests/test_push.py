@@ -11,9 +11,9 @@ from app.push import fcm, outbox
 from app.push import watcher as push_watcher
 from app.store import store as st
 from tests.test_matching import RELIANCE_1442
+from tests.conftest import KEY
 
 D = Decimal
-KEY = "NSE_EQ|INE002A01018"
 
 
 def ist(day: str, hour: int, minute: int = 0):
@@ -23,14 +23,6 @@ def ist(day: str, hour: int, minute: int = 0):
 
 def ms(d) -> int:
     return int(d.timestamp() * 1000)
-
-
-@pytest.fixture()
-def conn(tmp_path):
-    c = st.connect(tmp_path / "paper.db")
-    st.register_instrument(c, KEY, "NSE", "RELIANCE", D("0.05"))
-    yield c
-    c.close()
 
 
 @pytest.fixture()

@@ -7,8 +7,8 @@ import pytest
 from app.eod import collector as col
 from app.eod import intraday_job as ij
 from app.feed import market_hours as mh
+from tests.conftest import KEY
 
-KEY = "NSE_EQ|INE002A01018"
 TRADE = "2026-11-23"  # Monday, trading day
 
 # Candle dated the trade date, as the intraday endpoint returns it.

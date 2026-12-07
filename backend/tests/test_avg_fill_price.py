@@ -9,7 +9,7 @@ from decimal import Decimal as D
 import pytest
 
 from app import api
-from tests.test_api import KEY, RELIANCE_1442, _depth_body, client  # noqa: F401  (fixture)
+from tests.conftest import KEY
 
 
 def _trade(client):

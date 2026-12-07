@@ -3,7 +3,8 @@
 from decimal import Decimal as D
 
 from app import api
-from tests.test_api import KEY, RELIANCE_1442, _depth_body, client  # noqa: F401  (fixture)
+from tests.conftest import KEY, _depth_body
+from tests.test_matching import RELIANCE_1442
 
 
 def _trade(client):
@@ -165,4 +166,34 @@ def test_stop_at_or_above_fresh_last_price_refused(client, monkeypatch):
     refused = client.post(f"/trades/{tid}/stops", json={"kind": "INTRADAY_HARD", "stop_price": "1300"})
     assert refused.status_code == 422 and "would fire at once" in refused.json()["detail"]
     accepted = client.post(f"/trades/{tid}/stops", json={"kind": "INTRADAY_HARD", "stop_price": "1280"})
+    assert accepted.status_code == 200, accepted.text
+
+def test_editing_a_stop_up_past_the_last_price_is_refused(client, monkeypatch):
+    """Dragging an existing stop above the last price would fire it on the next tick."""
+    tid = _trade(client)
+    _open_position(client, tid, qty=5)
+    monkeypatch.setattr(api._State, "marks", _FixedMark(D("1290")))
+    oid = client.post(f"/trades/{tid}/stops",
+                      json={"kind": "INTRADAY_HARD", "stop_price": "1280"}).json()["order_id"]
+    edit = {"qty": 5, "kind": "SL", "sl_kind": "INTRADAY_HARD", "trigger_price": "1300"}
+    refused = client.patch(f"/orders/{oid}", json=edit)
+    assert refused.status_code == 422 and "would fire at once" in refused.json()["detail"]
+    below = client.patch(f"/orders/{oid}", json={**edit, "trigger_price": "1285"})
+    assert below.status_code == 200, below.text
+
+
+def test_stop_attached_to_a_buy_is_checked_against_the_last_price(client, monkeypatch):
+    """The same rule applies when the stop travels with a buy order on a held position."""
+    tid = _trade(client)
+    _open_position(client, tid, qty=5)
+    monkeypatch.setattr(api._State, "marks", _FixedMark(D("1290")))
+    refused = client.post("/orders", json={
+        "trade_id": tid, "side": "BUY", "order_type": "LIMIT", "qty": 5,
+        "limit_price": "1400", "validity": "GTC",
+        "stop": {"kind": "INTRADAY_HARD", "stop_price": "1300"}})
+    assert refused.status_code == 422 and "would fire at once" in refused.json()["detail"]
+    accepted = client.post("/orders", json={
+        "trade_id": tid, "side": "BUY", "order_type": "LIMIT", "qty": 5,
+        "limit_price": "1400", "validity": "GTC",
+        "stop": {"kind": "INTRADAY_HARD", "stop_price": "1280"}})
     assert accepted.status_code == 200, accepted.text

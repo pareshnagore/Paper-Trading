@@ -9,16 +9,8 @@ from app.engine import stops as sp
 from app.engine.matching import OrderType, Side
 from app.store import sell_legs as ss
 from app.store import store as st
+from tests.conftest import KEY
 
-KEY = "NSE_EQ|INE002A01018"
-
-
-@pytest.fixture()
-def conn(tmp_path):
-    c = st.connect(tmp_path / "paper.db")
-    st.register_instrument(c, KEY, "NSE", "RELIANCE", D("0.05"))
-    yield c
-    c.close()
 
 
 def _fill(conn, tid, qty, price, side="BUY"):

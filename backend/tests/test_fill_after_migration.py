@@ -11,6 +11,7 @@ fill-history tables referencing it, then the migration.
 import sqlite3
 
 from app.store import store as st
+from tests.conftest import KEY
 
 OLD_ORDERS = """
 CREATE TABLE orders (

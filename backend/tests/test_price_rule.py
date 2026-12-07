@@ -6,7 +6,6 @@ Times are built from a fixed IST day so the tests do not depend on the wall cloc
 from decimal import Decimal as D
 
 from app.feed import prices as P
-from tests.test_api import client  # noqa: F401  (fixture)
 from app.feed.freshness import IST_OFFSET_MS
 
 DAY = 86_400_000

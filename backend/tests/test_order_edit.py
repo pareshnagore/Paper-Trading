@@ -1,8 +1,7 @@
 """Edit an unfilled pending order: qty, limit, validity. Cash re-checked; fills block edits."""
 
-from decimal import Decimal
+from tests.conftest import KEY
 
-from tests.test_api import KEY, client  # noqa: F401  (fixture)
 
 
 def _trade(client, portfolio="Momentum"):

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'format.dart';
 import 'order_sheet.dart';
 import 'theme.dart';
 
@@ -273,7 +274,7 @@ class _SymbolCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final sym = row['symbol'] as String;
-    final ltp = _fmt(row['ltp'] as String?);
+    final ltp = price(row['ltp'] as String?);
     final chg = row['change'] as String?;
     final pct = row['change_pct'] as String?;
     final showChange = _hasChange(chg, pct);
@@ -374,10 +375,6 @@ class _TradeButton extends StatelessWidget {
   }
 }
 
-String _fmt(String? v) {
-  final d = v == null ? null : double.tryParse(v);
-  return d == null ? '—' : d.toStringAsFixed(2);
-}
 
 /// Change is shown only when the backend returned both figures. Missing is hidden, never 0.
 bool _hasChange(String? chg, String? pct) =>

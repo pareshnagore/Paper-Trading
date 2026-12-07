@@ -11,17 +11,9 @@ from app.engine.matching import OrderType, Side
 from app.store import ledger as L
 from app.store import store as st
 from tests.test_matching import RELIANCE_1442
+from tests.conftest import KEY
 
 D = Decimal
-KEY = "NSE_EQ|INE002A01018"
-
-
-@pytest.fixture()
-def conn(tmp_path):
-    c = st.connect(tmp_path / "paper.db")
-    st.register_instrument(c, KEY, "NSE", "RELIANCE", D("0.05"))
-    yield c
-    c.close()
 
 
 @pytest.fixture()

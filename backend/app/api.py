@@ -20,10 +20,10 @@ import sqlite3
 import sys
 import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
-from typing import Literal
+from typing import Iterator, Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -136,23 +136,44 @@ def _close_recorder() -> None:
         _State.recorder = None
 
 
+def _last_price(c, trade_id: str) -> Decimal | None:
+    """Last traded price for the trade's instrument from the live book, or None if there is none.
+
+    Used by every path that sets a stop price: a stop at or above this would fire at once.
+    """
+    book = _State.marks
+    if book is None:
+        return None
+    row = c.execute("SELECT instrument_key FROM trades WHERE id = ?", (trade_id,)).fetchone()
+    if row is None:
+        return None
+    return book.get(row[0], int(time.time() * 1000))
+
+
 def _conn() -> sqlite3.Connection:
     c = st.connect(_State.db_path)
     return c
+
+
+@contextmanager
+def _db() -> Iterator[sqlite3.Connection]:
+    """One connection for the duration of a request, closed however the handler exits."""
+    c = _conn()
+    try:
+        yield c
+    finally:
+        c.close()
 
 
 def init_portfolios(db_path: Path | None = None) -> None:
     """Create the portfolios if missing. Idempotent. A cap is set only on creation."""
     if db_path is not None:
         _State.db_path = db_path
-    c = _conn()
-    try:
+    with _db() as c:
         for name in PORTFOLIOS:
             exists = c.execute("SELECT 1 FROM portfolios WHERE name=?", (name,)).fetchone()
             if not exists:
                 st.create_portfolio(c, name, CAPITAL, max_positions=MAX_POSITIONS.get(name))
-    finally:
-        c.close()
 
 
 TOKEN_POLL_S = 60.0
@@ -178,7 +199,8 @@ async def _watch_token_file(path: Path, stop: asyncio.Event) -> None:
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     init_portfolios()
-    _State.eod = EodScheduler(_State.db_path, EOD_DB, _watchlist_keys(), lambda: _State.token)
+    _State.eod = EodScheduler(_State.db_path, EOD_DB, _watchlist_keys, lambda: _State.token)
+    # the instrument list is resolved per run, so a symbol added mid-session is collected
     # 15:30 cutoff: startup sweep for the last cutoff, then one sweep per session close.
     stop = asyncio.Event()
     task = asyncio.create_task(cutoff.run_forever(_State.db_path, stop))
@@ -330,8 +352,7 @@ def session_status() -> dict:
 
 @app.get("/portfolios")
 def list_portfolios() -> list[dict]:
-    c = _conn()
-    try:
+    with _db() as c:
         out = []
         for pid, name, cap, mx in c.execute(
                 "SELECT id, name, initial_capital, max_positions FROM portfolios ORDER BY name"):
@@ -341,8 +362,6 @@ def list_portfolios() -> list[dict]:
                         "charges": str(charge_store.total(c, pid)),
                         "max_positions": mx})
         return out
-    finally:
-        c.close()
 
 
 def _rest_quotes(keys: list[str], *, strict: bool = False) -> dict:
@@ -360,7 +379,7 @@ def _rest_quotes(keys: list[str], *, strict: bool = False) -> dict:
         return {}
 
 
-def _prices_for_keys(keys: list[str]) -> dict:
+def _prices_for_keys(keys: list[str], rest: dict | None = None) -> dict:
     """Shared price rule for Watchlist and Positions: {instrument_key: Price | None}."""
     now = int(time.time() * 1000)
     book = _State.marks
@@ -372,7 +391,8 @@ def _prices_for_keys(keys: list[str]) -> dict:
                 feed[k] = fm
     # REST only for keys that have no live feed price: the feed is the first choice.
     need_rest = [k for k in keys if feed.get(k) is None or now - feed[k][1] > price_service.LIVE_WINDOW_MS]
-    rest = _rest_quotes(need_rest)
+    if rest is None:
+        rest = _rest_quotes(need_rest)
     out = {}
     for k in keys:
         rq = rest.get(k)
@@ -400,8 +420,7 @@ def portfolio_summary(portfolio_id: str) -> dict:
     return and ROI are null, never valued at cost. `charges_pending` is what the open positions
     will still pay on their exit (STT and stamp duty are charged when the shares are sold).
     """
-    c = _conn()
-    try:
+    with _db() as c:
         row = c.execute("SELECT name, initial_capital FROM portfolios WHERE id = ?",
                         (portfolio_id,)).fetchone()
         if row is None:
@@ -443,23 +462,18 @@ def portfolio_summary(portfolio_id: str) -> dict:
             "unvalued": unvalued,
             "basis": "net of Upstox charges",
         }
-    finally:
-        c.close()
 
 
 @app.get("/portfolios/{portfolio_id}/readout")
 def portfolio_readout_endpoint(portfolio_id: str) -> dict:
     """Cash, equity, open risk and positions. Marks are live LTPs; stale/missing -> unvalued."""
-    c = _conn()
-    try:
+    with _db() as c:
         exists = c.execute("SELECT 1 FROM portfolios WHERE id = ?", (portfolio_id,)).fetchone()
         if exists is None:
             raise HTTPException(404, "unknown portfolio")
         out = risk_engine.portfolio_readout(c, portfolio_id, _marks_for(c, portfolio_id))
         out["mark_basis"] = "last traded price (current-session quote, fresh only)"
         return out
-    finally:
-        c.close()
 
 
 def _subscribe_live(key: str) -> None:
@@ -484,8 +498,7 @@ def positions_used(conn, portfolio_id: str) -> int:
 
 @app.post("/trades")
 def create_trade(body: TradeIn) -> dict:
-    c = _conn()
-    try:
+    with _db() as c:
         row = c.execute("SELECT id, max_positions FROM portfolios WHERE name=?",
                         (body.portfolio,)).fetchone()
         if row is None:
@@ -500,14 +513,11 @@ def create_trade(body: TradeIn) -> dict:
         tid = st.create_trade(c, row["id"], body.instrument_key, thesis=body.thesis)
         _subscribe_live(body.instrument_key)
         return {"trade_id": tid}
-    finally:
-        c.close()
 
 
 @app.get("/trades/{trade_id}")
 def get_trade(trade_id: str) -> dict:
-    c = _conn()
-    try:
+    with _db() as c:
         t = c.execute("SELECT id, portfolio_id, instrument_key, status FROM trades WHERE id=?",
                       (trade_id,)).fetchone()
         if t is None:
@@ -524,8 +534,6 @@ def get_trade(trade_id: str) -> dict:
                 "charges": str(charges),
                 "realised_net": str((gross - charges).quantize(D("0.01"), rounding=ROUND_HALF_UP)),
                 "stop": sell_legs.current_stop(c, trade_id)}
-    finally:
-        c.close()
 
 
 def _market_buy(c, body: "OrderIn", limit) -> dict:
@@ -578,8 +586,7 @@ def place(body: OrderIn) -> dict:
     If the protection is refused, the buy is never stored.
     Sells: the free shares must cover the quantity (sells already placed are never changed).
     """
-    c = _conn()
-    try:
+    with _db() as c:
         limit = _dec(body.limit_price, "limit_price")
         if body.side is Side.BUY and body.order_type is OrderType.MARKET:
             return _market_buy(c, body, limit)
@@ -593,7 +600,8 @@ def place(body: OrderIn) -> dict:
             planned = limit if body.order_type is OrderType.LIMIT else _dec(
                 body.stop.planned_entry, "planned_entry")
             try:
-                sell_legs.validate(c, body.trade_id, body.stop.kind, stop_price, planned)
+                sell_legs.validate(c, body.trade_id, body.stop.kind, stop_price, planned,
+                                   last_price=_last_price(c, body.trade_id))
             except sp.StopError as e:
                 raise HTTPException(422, str(e))
         try:
@@ -614,24 +622,19 @@ def place(body: OrderIn) -> dict:
                 raise HTTPException(422, f"order cancelled, stop rejected: {e}")
             return {"order_id": oid, "status": "PENDING", "protection": prot}
         return {"order_id": oid, "status": "PENDING"}
-    finally:
-        c.close()
 
 
 
 @app.post("/orders/{order_id}/cancel")
 def cancel(order_id: str) -> dict:
     """Cancel the unfilled remainder of an active order. Fills already recorded are kept."""
-    c = _conn()
-    try:
+    with _db() as c:
         try:
             return st.cancel_order(c, order_id)
         except KeyError:
             raise HTTPException(404, "unknown order")
         except ValueError as e:
             raise HTTPException(409, str(e))
-    finally:
-        c.close()
 
 
 @app.post("/trades/{trade_id}/exit-all")
@@ -642,8 +645,7 @@ def exit_all_now(trade_id: str) -> dict:
     The same freshness gate as a market buy, because the sell fills from the cached book.
     Any unfilled remainder is reported.
     """
-    c = _conn()
-    try:
+    with _db() as c:
         if c.execute("SELECT 1 FROM trades WHERE id = ?", (trade_id,)).fetchone() is None:
             raise HTTPException(404, "unknown trade")
         qty, _ = ledger.position(c, trade_id)
@@ -665,8 +667,6 @@ def exit_all_now(trade_id: str) -> dict:
         return {"trade_id": trade_id, "requested_qty": qty, **res,
                 "status": applied["status"], "filled_qty": applied.get("filled_qty", 0),
                 "reason": applied.get("reason")}
-    finally:
-        c.close()
 
 
 
@@ -685,8 +685,7 @@ class OrderEditIn(BaseModel):
 @app.patch("/orders/{order_id}")
 def edit_order(order_id: str, body: OrderEditIn) -> dict:
     """Edit an unfilled order. Each change is checked and audited."""
-    c = _conn()
-    try:
+    with _db() as c:
         side = c.execute("SELECT side FROM orders WHERE id = ?", (order_id,)).fetchone()
         if side is None:
             raise HTTPException(404, "unknown order")
@@ -694,10 +693,13 @@ def edit_order(order_id: str, body: OrderEditIn) -> dict:
             try:
                 if body.kind is None:
                     raise HTTPException(422, "kind is required to edit a sell: LIMIT, MARKET or SL")
+                trade_id = c.execute("SELECT trade_id FROM orders WHERE id = ?",
+                                     (order_id,)).fetchone()[0]
                 res = sell_legs.edit_sell(
                     c, order_id, body.qty, kind=body.kind, validity=body.validity,
                     limit=_dec(body.limit_price, "limit_price"), sl_kind=body.sl_kind,
-                    trigger=_dec(body.trigger_price, "trigger_price"))
+                    trigger=_dec(body.trigger_price, "trigger_price"),
+                    last_price=_last_price(c, trade_id))
             except KeyError:
                 raise HTTPException(404, "unknown order")
             except sp.StopError as e:
@@ -730,8 +732,6 @@ def edit_order(order_id: str, body: OrderEditIn) -> dict:
             raise HTTPException(422, str(e))
         except ValueError as e:
             raise HTTPException(409, str(e))
-    finally:
-        c.close()
 
 
 @app.post("/trades/{trade_id}/stops")
@@ -741,25 +741,16 @@ def set_trade_stop(trade_id: str, body: StopIn) -> dict:
     Setting a new stop replaces the active stop-loss (the old one is cancelled with reason
     STOP_REPLACED). The stop cannot be set while it is selling or after it has breached.
     """
-    c = _conn()
-    try:
+    with _db() as c:
         if c.execute("SELECT 1 FROM trades WHERE id = ?", (trade_id,)).fetchone() is None:
             raise HTTPException(404, "unknown trade")
         stop_price = _dec(body.stop_price, "stop_price")
         planned = _dec(body.planned_entry, "planned_entry")
-        if body.kind in ("INTRADAY_HARD", "CANDLE15_CLOSE") and _State.marks is not None \
-                and ledger.position(c, trade_id)[0] > 0:
-            key = c.execute("SELECT instrument_key FROM trades WHERE id = ?", (trade_id,)).fetchone()[0]
-            mark = _State.marks.get(key, int(time.time() * 1000))
-            if mark is not None and stop_price >= mark:
-                raise HTTPException(422, f"stop {stop_price} is at or above the last price {mark}: "
-                                         "it would fire at once")
         try:
-            return sell_legs.set_stop(c, trade_id, body.kind, stop_price, planned, qty=body.qty)
+            return sell_legs.set_stop(c, trade_id, body.kind, stop_price, planned, qty=body.qty,
+                                      last_price=_last_price(c, trade_id))
         except sp.StopError as e:
             raise HTTPException(422, str(e))
-    finally:
-        c.close()
 
 
 
@@ -801,8 +792,7 @@ def alerts() -> dict:
     - expired_exits: a DAY sell expired at 15:30 with shares still open and nothing protecting them.
       origin is NEXT_SESSION_EXIT (the next-open limit of a breached daily stop) or DAY_SELL.
     """
-    c = _conn()
-    try:
+    with _db() as c:
         no_book = [dict(r) for r in c.execute(
             "SELECT o.id AS order_id, o.trade_id, o.sl_kind, o.trigger_price, o.qty, o.filled_qty, "
             "o.triggered_at_ms FROM orders o WHERE o.sl_kind IS NOT NULL AND o.status = 'PENDING' "
@@ -815,12 +805,14 @@ def alerts() -> dict:
             "WHERE status = 'CANCELLED' AND reason = 'UNFILLED_REMAINDER_CANCELLED' "
             "ORDER BY created_at_ms").fetchall()]
         unprotected = []
-        for (tid,) in c.execute("SELECT id FROM trades").fetchall():
-            qty, _ = ledger.position(c, tid)
-            if qty <= 0:
+        trade_ids = [r[0] for r in c.execute("SELECT id FROM trades").fetchall()]
+        books = ledger.books_for(c, trade_ids)
+        protected = sell_legs.protected_trades(c)
+        for tid in trade_ids:
+            qty = books[tid][0]
+            if qty <= 0 or tid in protected:
                 continue
-            if sell_legs.current_stop(c, tid) is None:
-                unprotected.append({"trade_id": tid, "open_qty": qty})
+            unprotected.append({"trade_id": tid, "open_qty": qty})
         # A DAY sell that expired at the latest cutoff leaves its shares with no exit. Today's
         # expiries only: the list empties at the next trading day's cutoff, and as soon as the
         # position is closed or protected again.
@@ -833,13 +825,12 @@ def alerts() -> dict:
             "AND o.validity = 'DAY' AND o.status = 'EXPIRED' AND o.reason = 'DAY_ORDER_CUTOFF' "
             "AND o.filled_qty < o.qty AND o.updated_at_ms >= ? "
             "ORDER BY o.updated_at_ms DESC", (cutoff_ms,)).fetchall()
-        held: dict[str, int] = {}
+        held: dict[str, int] = {tid: books.get(tid, (0, None))[0]
+                                for tid in {r["trade_id"] for r in candidates}}
         expired = []
         for r in candidates:
             tid = r["trade_id"]
-            if tid not in held:
-                held[tid], _ = ledger.position(c, tid)
-            if held[tid] <= 0 or sell_legs.current_stop(c, tid) is not None:
+            if held[tid] <= 0 or tid in protected:
                 continue
             expired.append({**dict(r), "unfilled_qty": r["qty"] - r["filled_qty"],
                             "open_qty": held[tid],
@@ -855,8 +846,6 @@ def alerts() -> dict:
         return {"no_book_exits": no_book, "pending_eod_confirmation": pending,
                 "unfilled_remainders": unfilled, "unprotected_positions": unprotected,
                 "matcher_failures": failures, "expired_exits": expired}
-    finally:
-        c.close()
 
 
 
@@ -868,24 +857,18 @@ class PushTokenIn(BaseModel):
 @app.post("/push/token")
 def push_register(body: PushTokenIn) -> dict:
     """Register this device's FCM token. The app calls it on launch and on every token refresh."""
-    c = _conn()
-    try:
+    with _db() as c:
         push_outbox.register_token(c, body.token, body.platform)
         return {"registered": True, "tokens": len(push_outbox.live_tokens(c))}
-    finally:
-        c.close()
 
 
 @app.get("/push/status")
 def push_status() -> dict:
     """Is push configured, how many devices, how many events are waiting."""
-    c = _conn()
-    try:
+    with _db() as c:
         return {"enabled": fcm.enabled(), "project": fcm.project() or None,
                 "tokens": len(push_outbox.live_tokens(c)),
                 "pending_events": len(push_outbox.pending(c, limit=1000))}
-    finally:
-        c.close()
 
 
 @app.post("/push/test")
@@ -893,8 +876,7 @@ def push_test() -> dict:
     """Send a test notification to every registered device. Used once after setup."""
     if not fcm.enabled():
         raise HTTPException(409, "push is not configured (LEAP_FCM_PROJECT unset)")
-    c = _conn()
-    try:
+    with _db() as c:
         tokens = push_outbox.live_tokens(c)
         if not tokens:
             raise HTTPException(409, "no device token registered yet")
@@ -905,8 +887,6 @@ def push_test() -> dict:
                 push_outbox.mark_token_dead(c, t)
             results.append({"delivered": ok, "error": err})
         return {"tokens": len(tokens), "results": results}
-    finally:
-        c.close()
 
 
 @app.post("/snapshots/{instrument_key}")
@@ -935,11 +915,8 @@ def apply_depth(instrument_key: str, body: DepthIn) -> dict:
 
 def _activate_triggers(instrument_key: str, ltp) -> None:
     """LTP-driven trigger activation. Runs on every quote before matching (feed thread)."""
-    c = _conn()
-    try:
+    with _db() as c:
         st.activate_triggers(c, instrument_key, Decimal(str(ltp)))
-    finally:
-        c.close()
 
 
 class TriggerIn(BaseModel):
@@ -956,8 +933,7 @@ def place_trigger(body: TriggerIn) -> dict:
 
     Stored with no cash reserved. Limit must be at or above the trigger.
     """
-    c = _conn()
-    try:
+    with _db() as c:
         limit = _dec(body.limit_price, "limit_price")
         trig = _dec(body.trigger_price, "trigger_price")
         try:
@@ -967,8 +943,6 @@ def place_trigger(body: TriggerIn) -> dict:
         except sqlite3.IntegrityError as e:
             raise HTTPException(400, f"rejected by store: {e}")
         return {"order_id": oid, "status": "WAITING_TRIGGER", "trigger_price": str(trig)}
-    finally:
-        c.close()
 
 
 # Last usable depth per instrument. A manual exit sells against this book. It is refused when
@@ -1054,8 +1028,7 @@ def match_instrument(instrument_key: str, snap: DepthSnapshot) -> dict:
     broken write path looked like a quiet market for hours).
     """
     _remember_book(instrument_key, snap)
-    c = _conn()
-    try:
+    with _db() as c:
         orders = c.execute(
             "SELECT o.id FROM orders o JOIN trades t ON t.id=o.trade_id "
             "WHERE t.instrument_key=? AND o.status IN ('PENDING','PARTIALLY_FILLED') "
@@ -1071,8 +1044,6 @@ def match_instrument(instrument_key: str, snap: DepthSnapshot) -> dict:
             else:
                 _clear_match_failure(oid)
         return {"orders_checked": len(results), "results": results}
-    finally:
-        c.close()
 
 
 def _avg_fill_price(rows) -> str | None:
@@ -1093,8 +1064,7 @@ def _avg_fill_price(rows) -> str | None:
 
 @app.get("/orders/{order_id}")
 def get_order(order_id: str) -> dict:
-    c = _conn()
-    try:
+    with _db() as c:
         o = c.execute("SELECT id, trade_id, side, order_type, qty, limit_price, status, "
                       "filled_qty, reason, validity, trigger_price FROM orders WHERE id=?",
                       (order_id,)).fetchone()
@@ -1107,8 +1077,6 @@ def get_order(order_id: str) -> dict:
                 "reason": o[8], "validity": o[9], "trigger_price": o[10],
                 "avg_fill_price": _avg_fill_price([(p, q) for p, q, _l, _s in fills]),
                 "fills": [dict(price=p, qty=q, level=l, snapshot_id=s) for p, q, l, s in fills]}
-    finally:
-        c.close()
 
 
 @app.get("/orders")
@@ -1116,8 +1084,7 @@ def list_orders(portfolio_id: str | None = None, trade_id: str | None = None) ->
     """Orders for a portfolio or a trade, newest first. Used by the Orders screen."""
     if portfolio_id is None and trade_id is None:
         raise HTTPException(400, "give portfolio_id or trade_id")
-    c = _conn()
-    try:
+    with _db() as c:
         cols = ("SELECT o.id, o.trade_id, o.side, o.order_type, o.qty, o.limit_price, "
                 "o.validity, o.status, o.filled_qty, o.reason, o.created_at_ms, o.trigger_price, "
                 "o.sl_kind, o.parent_order_id, o.breached_on, o.eod_pending_date, o.triggered_at_ms, "
@@ -1152,35 +1119,37 @@ def list_orders(portfolio_id: str | None = None, trade_id: str | None = None) ->
                 stops[tid] = sell_legs.current_stop(c, tid)
             r["stop"] = stops[tid]
         return out
-    finally:
-        c.close()
 
 
 @app.get("/trades")
 def list_trades(portfolio_id: str) -> list[dict]:
     """Trades in a portfolio, with open quantity derived from executions."""
-    c = _conn()
-    try:
+    with _db() as c:
         rows = c.execute("SELECT t.id, t.instrument_key, t.thesis, t.status, t.realized_gross, "
                          "t.closed_at_ms, COALESCE(i.symbol, t.instrument_key) AS symbol "
                          "FROM trades t LEFT JOIN instruments i ON i.instrument_key = t.instrument_key "
                          "WHERE t.portfolio_id = ? ORDER BY t.created_at_ms DESC",
                          (portfolio_id,)).fetchall()
+        ids = [r["id"] for r in rows]
+        # Three batch reads instead of three queries per trade: this screen lists every trade.
+        books = ledger.books_for(c, ids)
+        opened_at = {tid: ts for tid, ts in c.execute(
+            "SELECT trade_id, MIN(created_at_ms) FROM executions WHERE side = 'BUY' "
+            "GROUP BY trade_id")}
+        stopped = {tid for (tid,) in c.execute(
+            "SELECT DISTINCT trade_id FROM orders WHERE side = 'SELL' AND sl_kind IS NOT NULL "
+            "AND triggered_at_ms IS NOT NULL")}
         out = []
         charges_by_trade = charge_store.by_trade(c, portfolio_id)
         for r in rows:
-            qty, avg = ledger.position(c, r["id"])
+            qty, avg = books[r["id"]][:2]
             charges = charges_by_trade.get(r["id"], D0)
             gross = Decimal(r["realized_gross"]) if r["realized_gross"] is not None else D0
-            opened = c.execute("SELECT MIN(created_at_ms) FROM executions WHERE trade_id = ? "
-                               "AND side = 'BUY'", (r["id"],)).fetchone()[0]
+            opened = opened_at.get(r["id"])
             # Exit method: a fired stop-loss sell, or a manual sell (limit, market or exit-all).
             exit_how = None
             if r["status"] == "CLOSED":
-                stop = c.execute("SELECT 1 FROM orders WHERE trade_id = ? AND side = 'SELL' "
-                                 "AND sl_kind IS NOT NULL AND triggered_at_ms IS NOT NULL LIMIT 1",
-                                 (r["id"],)).fetchone()
-                exit_how = "STOP" if stop else "MANUAL"
+                exit_how = "STOP" if r["id"] in stopped else "MANUAL"
             out.append({"trade_id": r["id"], "instrument_key": r["instrument_key"],
                         "symbol": r["symbol"], "thesis": r["thesis"], "status": r["status"],
                         "open_qty": qty, "avg_cost": None if avg is None else str(avg),
@@ -1191,8 +1160,6 @@ def list_trades(portfolio_id: str) -> list[dict]:
         # Newest exit first; trades still open have no exit date and sort after the closed ones.
         out.sort(key=lambda x: (x["closed_at_ms"] is None, -(x["closed_at_ms"] or 0)))
         return out
-    finally:
-        c.close()
 
 
 @app.get("/ledger")
@@ -1203,8 +1170,7 @@ def cash_ledger(portfolio_id: str, limit: int = 100) -> dict:
     per component, which is where the breakup lives). The balance is computed over every row and
     the response carries the newest `limit` rows, so a long history still ties to `cash`.
     """
-    c = _conn()
-    try:
+    with _db() as c:
         pf = c.execute("SELECT name, initial_capital, created_at_ms FROM portfolios WHERE id = ?",
                        (portfolio_id,)).fetchone()
         if pf is None:
@@ -1243,8 +1209,6 @@ def cash_ledger(portfolio_id: str, limit: int = 100) -> dict:
                 "charges_by_component": [
                     {"component": k, "amount": str(-v.quantize(D("0.01"), rounding=ROUND_HALF_UP))}
                     for k, v in sorted(by_component.items())]}
-    finally:
-        c.close()
 
 
 @app.get("/watchlist")
@@ -1269,7 +1233,7 @@ def feed_status() -> dict:
 
 # ---------- token check and watchlists ----------
 
-WATCHLIST_NAMES = ("Momentum", "Value", "Swing", "Volume")
+WATCHLIST_NAMES = PORTFOLIOS  # one list: a watchlist tab exists for every portfolio
 INSTRUMENT_MASTER = Path(__file__).resolve().parents[2] / "archive" / "NSE.json.gz"
 _master_cache: dict | None = None
 
@@ -1292,16 +1256,12 @@ def _master() -> dict:
 
 
 def _ensure_watchlists(c) -> None:
+    have = {r[0] for r in c.execute("SELECT name FROM watchlists").fetchall()}
     for name in WATCHLIST_NAMES:
+        if name in have:
+            continue
         c.execute("INSERT OR IGNORE INTO watchlists(name, created_at_ms) VALUES (?, ?)",
                   (name, int(time.time() * 1000)))
-
-
-def _require_token() -> str:
-    tok = _State.token
-    if tok is None:
-        raise HTTPException(409, "no token set: paste today's token on the Session tab")
-    return tok
 
 
 @app.get("/session/check")
@@ -1319,8 +1279,7 @@ def session_check() -> dict:
 
 @app.get("/watchlists")
 def get_watchlists() -> list[dict]:
-    c = _conn()
-    try:
+    with _db() as c:
         _ensure_watchlists(c)
         out = []
         for name in WATCHLIST_NAMES:
@@ -1328,8 +1287,6 @@ def get_watchlists() -> list[dict]:
                               "WHERE watchlist_name = ? ORDER BY position, symbol", (name,)).fetchall()
             out.append({"name": name, "items": [dict(r) for r in items]})
         return out
-    finally:
-        c.close()
 
 
 class WatchAddIn(BaseModel):
@@ -1344,8 +1301,7 @@ def add_watch_item(name: str, body: WatchAddIn) -> dict:
     hit = _master().get(sym)
     if hit is None:
         raise HTTPException(404, f"{sym} is not an NSE equity in the instrument master")
-    c = _conn()
-    try:
+    with _db() as c:
         _ensure_watchlists(c)
         c.execute("INSERT OR IGNORE INTO watchlist_items(watchlist_name, instrument_key, symbol, "
                   "added_at_ms, position) VALUES (?, ?, ?, ?, "
@@ -1353,23 +1309,18 @@ def add_watch_item(name: str, body: WatchAddIn) -> dict:
                   (name, hit["instrument_key"], sym, int(time.time() * 1000), name))
         _subscribe_live(hit["instrument_key"])
         return {"watchlist": name, "instrument_key": hit["instrument_key"], "symbol": sym}
-    finally:
-        c.close()
 
 
 @app.delete("/watchlists/{name}/items/{symbol}")
 def remove_watch_item(name: str, symbol: str) -> dict:
     if name not in WATCHLIST_NAMES:
         raise HTTPException(404, f"unknown watchlist {name}")
-    c = _conn()
-    try:
+    with _db() as c:
         cur = c.execute("DELETE FROM watchlist_items WHERE watchlist_name = ? AND symbol = ?",
                         (name, symbol.strip().upper()))
         if cur.rowcount == 0:
             raise HTTPException(404, "not in this watchlist")
         return {"watchlist": name, "removed": symbol.strip().upper()}
-    finally:
-        c.close()
 
 
 class WatchReorderIn(BaseModel):
@@ -1384,8 +1335,7 @@ def reorder_watchlist(name: str, body: WatchReorderIn) -> dict:
     wanted = [s.strip().upper() for s in body.symbols]
     if len(set(wanted)) != len(wanted):
         raise HTTPException(422, "duplicate symbol in order")
-    c = _conn()
-    try:
+    with _db() as c:
         current = {r[0] for r in c.execute(
             "SELECT symbol FROM watchlist_items WHERE watchlist_name = ?", (name,))}
         if set(wanted) != current:
@@ -1395,8 +1345,6 @@ def reorder_watchlist(name: str, body: WatchReorderIn) -> dict:
                 c.execute("UPDATE watchlist_items SET position = ? WHERE watchlist_name = ? "
                           "AND symbol = ?", (pos, name, sym))
         return {"watchlist": name, "symbols": wanted}
-    finally:
-        c.close()
 
 
 @app.get("/watchlists/{name}/quotes")
@@ -1405,20 +1353,17 @@ def watchlist_quotes(name: str) -> dict:
     app/feed/prices.py). Change figures come from the REST quote; the app shows only the price."""
     if name not in WATCHLIST_NAMES:
         raise HTTPException(404, f"unknown watchlist {name}")
-    c = _conn()
-    try:
+    with _db() as c:
         _ensure_watchlists(c)
         items = [dict(r) for r in c.execute(
             "SELECT instrument_key, symbol FROM watchlist_items WHERE watchlist_name = ? "
             "ORDER BY position, symbol", (name,)).fetchall()]
-    finally:
-        c.close()
     now = int(time.time() * 1000)
     if not items:
         return {"watchlist": name, "quotes": [], "as_of_ms": now}
     keys = [i["instrument_key"] for i in items]
     rest = _rest_quotes(keys, strict=True)
-    prices = _prices_for_keys(keys)
+    prices = _prices_for_keys(keys, rest=rest)
     rows = []
     for i in items:
         k = i["instrument_key"]

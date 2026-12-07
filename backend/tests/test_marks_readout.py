@@ -8,13 +8,12 @@ from fastapi.testclient import TestClient
 
 from app import api
 from app.engine import stops as sp
-from app.engine import stop_eval  # noqa: F401
 from app.engine.matching import OrderType, Side
 from app.feed.marks import MarkBook
 from app.store import sell_legs as ss
 from app.store import store as st
+from tests.conftest import KEY
 
-KEY = "NSE_EQ|INE002A01018"
 
 
 # ---- MarkBook ----

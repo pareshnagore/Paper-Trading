@@ -219,15 +219,15 @@ class _PositionCard extends StatelessWidget {
                     ]),
                     const SizedBox(height: 12),
                     Row(children: [
-                      _Metric(label: 'Avg cost', value: _money(pos['avg_cost'] as String?), tabular: tabular),
-                      _Metric(label: 'Mark', value: _money(pos['mark'] as String?), tabular: tabular),
+                      _Metric(label: 'Avg cost', value: price(pos['avg_cost'] as String?), tabular: tabular),
+                      _Metric(label: 'Mark', value: price(pos['mark'] as String?), tabular: tabular),
                       _Metric(
                           label: 'Stop',
-                          value: hasStop ? _money(pos['stop'] as String?) : 'None',
+                          value: hasStop ? price(pos['stop'] as String?) : 'None',
                           tabular: tabular,
                           color: hasStop ? Brand.sell : scheme.outline),
                       _Metric(
-                          label: 'Risk', value: _money(pos['planned_risk'] as String?), tabular: tabular),
+                          label: 'Risk', value: price(pos['planned_risk'] as String?), tabular: tabular),
                     ]),
                     const SizedBox(height: 10),
                     Align(
@@ -372,8 +372,3 @@ class _Metric extends StatelessWidget {
   }
 }
 
-String _money(String? v) {
-  if (v == null) return '—';
-  final d = double.tryParse(v);
-  return d == null ? v : d.toStringAsFixed(2);
-}

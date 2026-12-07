@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 
 from app import api
 from app.feed.freshness import FEED_MAX_AGE_MS, FEED_STALE, feed_is_stale
-from tests.test_api import KEY, _depth_body
 from tests.test_matching import RELIANCE_1442
+from tests.conftest import KEY, _depth_body
 
 NOW = 1_800_000_000_000
 

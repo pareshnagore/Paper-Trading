@@ -2,8 +2,8 @@
 
 from decimal import Decimal
 
-from tests.test_api import KEY, _depth_body, client  # noqa: F401  (fixtures used by name)
 from tests.test_matching import RELIANCE_1442
+from tests.conftest import KEY, _depth_body
 
 D = Decimal
 

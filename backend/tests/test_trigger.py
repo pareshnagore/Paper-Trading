@@ -11,10 +11,10 @@ from decimal import Decimal
 import pytest
 
 from app import api
-from app.engine.matching import OrderType, Side
 from app.store import ledger as L
 from app.store import store as st
-from tests.test_api import KEY, client  # noqa: F401  (fixture)
+from tests.conftest import KEY, _depth_body
+from tests.test_matching import RELIANCE_1442
 
 D = Decimal
 
@@ -132,7 +132,7 @@ def test_activation_rejects_when_cash_insufficient(client):
 def test_trigger_then_fills_through_matcher(client):
     """Full path: trigger waits, LTP crosses it, the order becomes a limit buy and fills
     against the real RELIANCE book (test_matching snapshot, ask 1400-ish)."""
-    from tests.test_api import _depth_body
+    from tests.conftest import _depth_body
     from tests.test_matching import RELIANCE_1442
     oid = _trigger(client, _trade(client), limit="1400", trig="1390", qty=10).json()["order_id"]
     conn = api._conn()

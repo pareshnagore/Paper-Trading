@@ -44,9 +44,12 @@ def scan(conn, now=None, match_failures: list[dict] | None = None) -> int:
     # A held position with nothing protecting it. Worth a buzz only while the market is open, since
     # the exit expiry sweep covers the after-close case.
     if outbox.in_session(now):
-        for (tid,) in conn.execute("SELECT id FROM trades").fetchall():
-            qty, _ = ledger.position(conn, tid)
-            if qty <= 0 or sell_legs.current_stop(conn, tid) is not None:
+        trade_ids = [r[0] for r in conn.execute("SELECT id FROM trades").fetchall()]
+        books = ledger.books_for(conn, trade_ids)
+        protected = sell_legs.protected_trades(conn)
+        for tid in trade_ids:
+            qty = books[tid][0]
+            if qty <= 0 or tid in protected:
                 continue
             emitted += _one(conn, "PROTECT", f"PROTECT:{tid}:{day}",
                             f"{_symbol(conn, tid)}: no stop on your position",

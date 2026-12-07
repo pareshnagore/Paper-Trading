@@ -6,8 +6,8 @@ Analytics screen needs the portfolio's realised figure.
 
 from decimal import Decimal as D
 
-from app import api
-from tests.test_api import KEY, RELIANCE_1442, _depth_body, client  # noqa: F401  (fixture)
+from tests.conftest import KEY, _depth_body
+from tests.test_matching import RELIANCE_1442
 
 
 def _trade(client):

@@ -437,7 +437,7 @@ class _OrderSheetState extends State<OrderSheet> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
             if (!_isEdit) ...[
-              Text('LTP ${_fmt(_ltp)}', style: Theme.of(context).textTheme.headlineSmall),
+              Text('LTP ${price(_ltp)}', style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 16),
             ],
             _Tabs<String>(
@@ -543,10 +543,6 @@ class _OrderSheetState extends State<OrderSheet> {
   }
 }
 
-String _fmt(String? v) {
-  final d = v == null ? null : double.tryParse(v);
-  return d == null ? '—' : d.toStringAsFixed(2);
-}
 
 /// Segmented tab row used for side, order type, portfolio and validity.
 class _Tabs<T> extends StatelessWidget {

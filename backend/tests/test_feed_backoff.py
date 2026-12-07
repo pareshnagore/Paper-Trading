@@ -7,7 +7,6 @@ and the backoff reset on every connect, so reconnects ran every ~11 s instead of
 import asyncio
 import base64
 import json
-from pathlib import Path
 
 import pytest
 

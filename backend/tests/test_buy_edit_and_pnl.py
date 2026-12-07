@@ -6,7 +6,8 @@ from app import api
 from app.engine.matching import OrderType, Side
 from app.store import ledger
 from app.store import store as st
-from tests.test_api import KEY, RELIANCE_1442, _depth_body, client  # noqa: F401  (fixture)
+from tests.conftest import KEY, _depth_body
+from tests.test_matching import RELIANCE_1442
 
 
 def _trade(client):
@@ -126,6 +127,7 @@ def test_startup_repairs_stale_trade_rows(tmp_path):
     c.execute("UPDATE trades SET status='PENDING', open_qty=0, realized_gross='0' WHERE id=?", (tid,))
     c.execute("DELETE FROM schema_meta WHERE key='trade_status_synced'")
     c.close()
+    st.reset_schema_cache()
     c2 = st.connect(tmp_path / "ledger.db")
     row = c2.execute("SELECT status, open_qty, avg_cost FROM trades WHERE id=?", (tid,)).fetchone()
     assert row["status"] == "OPEN" and row["open_qty"] == 10 and D(row["avg_cost"]) == D("100")

@@ -9,8 +9,8 @@ from app.engine.matching import OrderType, Side
 from app.feed import market_hours as mh
 from app.store import cutoff
 from app.store import store as st
+from tests.conftest import KEY
 
-KEY = "NSE_EQ|INE002A01018"
 
 
 @pytest.fixture()

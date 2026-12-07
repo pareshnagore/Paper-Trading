@@ -6,13 +6,13 @@ import sqlite3
 import pytest
 
 from app.eod import collector as col
+from tests.conftest import KEY
 
 # Real rows from Upstox historical days endpoint, fetched 2026-11-18 ~11:20 IST.
 REAL_BODY = {"status": "success", "data": {"candles": [
     ["2026-11-17T00:00:00+05:30", 1339.0, 1374.0, 1335.0, 1367.0, 15905595, 0],
     ["2026-11-16T00:00:00+05:30", 1339.7, 1347.3, 1333.8, 1344.8, 7653528, 0],
 ]}}
-KEY = "NSE_EQ|INE002A01018"
 
 
 @pytest.fixture()

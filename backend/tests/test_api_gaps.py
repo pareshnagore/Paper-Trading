@@ -13,8 +13,8 @@ from app import api
 from app.engine import stop_eval as ev
 from app.engine import stops as sp
 from app.store import sell_legs as ss
-from tests.test_api import KEY, _depth_body, client  # noqa: F401  (fixture)
 from tests.test_matching import RELIANCE_1442
+from tests.conftest import KEY, _depth_body
 
 
 def _trade(client, portfolio="Momentum"):

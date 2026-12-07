@@ -1,43 +1,13 @@
 """End-to-end API tests with FastAPI's TestClient and a temporary database."""
 
-import sqlite3
-import time
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api
 from tests.test_matching import RELIANCE_1442
+from tests.conftest import KEY, _depth_body
 
-KEY = "NSE_EQ|INE002A01018"
 TOKEN = "x" * 40  # fake token, used only to verify it is never persisted
-
-
-@pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(api._State, "db_path", tmp_path / "paper.db")
-    monkeypatch.setattr(api._State, "token", None)
-    monkeypatch.setattr(api._State, "runner", None)
-    # Never open a real feed connection in tests: the runner is replaced by a stub.
-    class _NoFeed:
-        def __init__(self, *a, **k): pass
-        def start(self): pass
-    monkeypatch.setattr(api, "FeedRunner", _NoFeed)
-    # Feed is alive for these tests; freshness gate has its own tests in test_feed_freshness.py.
-    monkeypatch.setattr(api.FeedHealth, "last_frame_ms", int(time.time() * 1000))
-    api.reset_match_failures()  # the match-failure registry outlives a test in a shared process
-    with TestClient(api.app) as c:  # runs startup -> creates 3 portfolios
-        yield c
-
-
-def _depth_body(snap):
-    return {
-        "snapshot_id": snap.snapshot_id,
-        "exchange_ts_ms": snap.exchange_ts_ms,
-        "receive_ts_ms": snap.receive_ts_ms,
-        "bids": [(str(l.price), l.qty) for l in snap.bids],
-        "asks": [(str(l.price), l.qty) for l in snap.asks],
-    }
 
 
 def test_four_portfolios_created_at_startup(client):

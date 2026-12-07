@@ -11,8 +11,8 @@ from app.engine.matching import DepthSnapshot, Level
 from app.feed.adapter import QuoteEvent, StatusEvent
 from app.feed.runner import FeedRunner
 from app.feed.freshness import IST_OFFSET_MS
+from tests.conftest import KEY
 
-KEY = "NSE_EQ|INE002A01018"
 DAY = 86_400_000
 NOW_IST_DAY_MS = 20_000 * DAY  # arbitrary "today" in epoch ms, aligned to IST day start below
 TODAY_0930 = 20_000 * DAY - IST_OFFSET_MS + 9 * 3600_000 + 30 * 60_000  # 09:30 IST on that day

@@ -13,7 +13,8 @@ from app.engine import stops as sp
 from app.engine.matching import DepthSnapshot, Level, OrderType, Side
 from app.store import sell_legs as sl
 from app.store import store as st
-from tests.test_api import KEY, RELIANCE_1442, _depth_body, client  # noqa: F401  (fixture)
+from tests.conftest import KEY, _depth_body
+from tests.test_matching import RELIANCE_1442
 
 TS = 1_800_000_000_000
 
@@ -202,14 +203,6 @@ def test_feed_gap_drops_the_cached_book(client):
 
 # ---------- item 4: an auto-sized stop follows later fills ----------
 
-@pytest.fixture()
-def conn(tmp_path):
-    c = st.connect(tmp_path / "paper.db")
-    st.register_instrument(c, KEY, "NSE", "RELIANCE", D("0.05"))
-    yield c
-    c.close()
-
-
 def _store_trade(conn):
     pid = conn.execute("SELECT id FROM portfolios WHERE name='Momentum'").fetchone()
     if pid is None:
@@ -269,6 +262,7 @@ def test_orders_gain_qty_follows_fill_on_a_legacy_database(tmp_path):
     raw.execute("ALTER TABLE orders DROP COLUMN qty_follows_fill")
     raw.commit()
     raw.close()
+    st.reset_schema_cache()
 
     c = st.connect(db)
     try:
