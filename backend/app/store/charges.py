@@ -48,7 +48,11 @@ def record_for_trade(conn, trade_id: str, created_at_ms: int | None = None) -> i
     rows = executions(conn, trade_id)
     if not rows:
         return 0
-    events = engine.compute(rows, instrument_key=instrument_key)
+    # The DP line is read by a person: show the symbol, not NSE_EQ|INE...
+    symbol = conn.execute("SELECT symbol FROM instruments WHERE instrument_key = ?",
+                          (instrument_key,)).fetchone()
+    events = engine.compute(rows, instrument_key=instrument_key,
+                            instrument_label=symbol[0] if symbol else None)
     exec_ts = {e["id"]: int(e["created_at_ms"]) for e in rows}
     written = 0
     for ev in events:

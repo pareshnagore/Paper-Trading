@@ -65,6 +65,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     _migrate_portfolio_max_positions(conn)
     _ensure_sl_index(conn)
     _migrate_trade_status(conn)
+    _migrate_dp_basis(conn)
     from app.store import charges as charge_store
     charge_store.backfill(conn)  # one-time, flagged in schema_meta; fills charge themselves
 
@@ -336,6 +337,23 @@ def _migrate_trade_status(conn: sqlite3.Connection) -> None:
         for (tid,) in conn.execute("SELECT id FROM trades").fetchall():
             sync_trade(conn, tid)
         conn.execute("INSERT INTO schema_meta(key, value) VALUES ('trade_status_synced', '1')")
+
+
+def _migrate_dp_basis(conn: sqlite3.Connection) -> None:
+    """One-time repair: DP charge lines recorded the instrument key (NSE_EQ|INE...), not the symbol.
+
+    The line is read by a person, so the stored text is rewritten to the symbol once. New rows are
+    written with the symbol already (store/charges.record_for_trade).
+    """
+    if conn.execute("SELECT 1 FROM schema_meta WHERE key = 'dp_basis_symbol'").fetchone():
+        return
+    with _tx(conn):
+        conn.execute(
+            "UPDATE charges SET basis = 'depository, ' || COALESCE("
+            "  (SELECT i.symbol FROM instruments i WHERE i.instrument_key = charges.instrument_key),"
+            "  charges.instrument_key) || ' ' || day "
+            "WHERE kind = 'DP' AND basis LIKE '%NSE_%'")
+        conn.execute("INSERT INTO schema_meta(key, value) VALUES ('dp_basis_symbol', '1')")
 
 
 def _audit(conn: sqlite3.Connection, event: str, entity_id: str | None, detail: str) -> None:

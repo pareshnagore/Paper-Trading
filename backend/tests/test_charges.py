@@ -205,3 +205,25 @@ def test_readout_realised_net_is_gross_minus_charges(conn, trade):
     assert gross == D("4000.00")                        # (260 - 250) x 400
     assert D(out["realised_net"]) == gross - D(out["charges_total"])
     assert D(out["return_pct"]) == (D(out["realised_net"]) / D("500000") * 100).quantize(D("0.01"))
+
+def test_dp_line_names_the_symbol(conn, trade):
+    """The DP line is read by a person: the symbol, not NSE_EQ|INE..."""
+    _fill(conn, trade, "or_b", "BUY", "250", 400, ms("2026-12-01", 10))
+    _fill(conn, trade, "or_s", "SELL", "250", 400, ms("2026-12-02", 10))
+    charge_store.record_for_trade(conn, trade)
+    basis = conn.execute("SELECT basis FROM charges WHERE kind = 'DP'").fetchone()[0]
+    assert basis == "depository, RELIANCE 2026-12-02"
+
+
+def test_legacy_dp_lines_are_rewritten_once(conn, trade):
+    _fill(conn, trade, "or_b", "BUY", "250", 400, ms("2026-12-01", 10))
+    _fill(conn, trade, "or_s", "SELL", "250", 400, ms("2026-12-02", 10))
+    charge_store.record_for_trade(conn, trade)
+    # exactly what an older build stored
+    conn.execute("UPDATE charges SET basis = 'depository, ' || instrument_key || ' ' || day"
+                 " WHERE kind = 'DP'")
+    conn.execute("DELETE FROM schema_meta WHERE key = 'dp_basis_symbol'")
+    st._migrate_dp_basis(conn)
+    assert conn.execute("SELECT basis FROM charges WHERE kind = 'DP'").fetchone()[0] \
+        == "depository, RELIANCE 2026-12-02"
+    assert conn.execute("SELECT 1 FROM schema_meta WHERE key = 'dp_basis_symbol'").fetchone()

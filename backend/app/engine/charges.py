@@ -81,12 +81,14 @@ def dp_total(config: dict | None = None) -> Decimal:
     return _q(c["dp_per_scrip"] * (1 + c["dp_gst"]))
 
 
-def compute(executions, instrument_key: str | None = None, config: dict | None = None) -> list[dict]:
+def compute(executions, instrument_key: str | None = None, config: dict | None = None,
+            instrument_label: str | None = None) -> list[dict]:
     """Charge rows for one trade's executions, oldest first.
 
     Each row: {execution_id, order_id, kind, amount, basis, day, dp_key}.
     `dp_key` is set only on DP rows, so the caller can keep one DP charge per (instrument, day)
-    across every trade in the portfolio.
+    across every trade in the portfolio. `instrument_label` is what a reader sees in the DP line
+    (the symbol); it falls back to the instrument key, which is what the caller passed.
     """
     c = CONFIG if config is None else config
     rows: list[dict] = []
@@ -160,7 +162,8 @@ def compute(executions, instrument_key: str | None = None, config: dict | None =
             f"intraday {intra_qty} + delivery {deliv_qty}", day)
         if deliv_qty and day not in dp_days:
             dp_days.add(day)
-            add(eid, oid, DP, dp_total(c), f"depository, {instrument_key or 'instrument'} {day}", day,
+            dp_name = instrument_label or instrument_key or "instrument"
+            add(eid, oid, DP, dp_total(c), f"depository, {dp_name} {day}", day,
                 dp_key=(instrument_key or "", day))
 
     return rows

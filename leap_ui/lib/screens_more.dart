@@ -245,14 +245,21 @@ class _TradeLogPageState extends State<TradeLogPage> {
         empty: !_loading && shown.isEmpty && _error == null,
         emptyText: _filter == 'All' ? 'No trades in $_portfolio.' : 'No $_filter trades.',
         children: [
-          DropdownButtonFormField<String>(
-            initialValue: _portfolio,
-            decoration: const InputDecoration(labelText: 'Portfolio'),
-            items: kPortfolios.map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
-            onChanged: (v) {
-              _portfolio = v!;
-              _load();
-            },
+          // Portfolios as tabs, the same control as the All/Open/Closed row below.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SegmentedButton<String>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              segments: [
+                for (final p in kPortfolios) ButtonSegment(value: p, label: Text(p)),
+              ],
+              selected: {_portfolio},
+              onSelectionChanged: (s) {
+                _portfolio = s.first;
+                _load();
+              },
+            ),
           ),
           const SizedBox(height: 10),
           SegmentedButton<String>(
