@@ -138,6 +138,11 @@ class _WatchlistPageState extends State<WatchlistPage> with SingleTickerProvider
                 isScrollable: false,
                 indicatorColor: color,
                 labelColor: scheme.onSurface,
+                // Four names share the row with two icon buttons, so the labels are set small
+                // enough to fit whole: "Momentum" was being clipped to "Mom".
+                labelPadding: EdgeInsets.zero,
+                labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                unselectedLabelStyle: const TextStyle(fontSize: 12),
                 tabs: [for (final n in kWatchNames) Tab(text: n)],
               ),
             ),
@@ -442,20 +447,32 @@ class _SymbolSearchDialogState extends State<_SymbolSearchDialog> {
                 padding: EdgeInsets.only(top: 8),
                 child: LinearProgressIndicator(minHeight: 2),
               ),
-            for (final h in _hits)
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text('${h['symbol']}'),
-                subtitle: Text('${h['name'] ?? ''}',
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                onTap: () => Navigator.pop(context, h['symbol'] as String),
+            // The keyboard eats most of the dialog's height, so the suggestions scroll while the
+            // box above them stays put.
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final h in _hits)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('${h['symbol']}'),
+                        subtitle: Text('${h['name'] ?? ''}',
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        onTap: () => Navigator.pop(context, h['symbol'] as String),
+                      ),
+                    if (!_busy && typed.length >= 2 && _hits.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text('No NSE equity matches.', style: TextStyle(fontSize: 12)),
+                      ),
+                  ],
+                ),
               ),
-            if (!_busy && typed.length >= 2 && _hits.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text('No NSE equity matches.', style: TextStyle(fontSize: 12)),
-              ),
+            ),
           ],
         ),
       ),

@@ -242,54 +242,73 @@ class _TradeLogPageState extends State<TradeLogPage> {
   @override
   Widget build(BuildContext context) {
     final shown = _shown;
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: loadingOr(
-        loading: _loading,
-        error: _error,
-        empty: !_loading && shown.isEmpty && _error == null,
-        emptyText: _filter == 'All' ? 'No trades in $_portfolio.' : 'No $_filter trades.',
-        children: [
-          // Portfolios as tabs, the same control as the All/Open/Closed row below.
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SegmentedButton<String>(
-              showSelectedIcon: false,
-              style: const ButtonStyle(visualDensity: VisualDensity.compact),
-              segments: [
-                for (final p in kPortfolios) ButtonSegment(value: p, label: Text(p)),
-              ],
-              selected: {_portfolio},
-              onSelectionChanged: (s) {
-                _portfolio = s.first;
-                _load();
-              },
-            ),
-          ),
-          const SizedBox(height: 10),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'All', label: Text('All')),
-              ButtonSegment(value: 'Open', label: Text('Open')),
-              ButtonSegment(value: 'Closed', label: Text('Closed')),
-            ],
-            selected: {_filter},
-            onSelectionChanged: (s) => setState(() => _filter = s.first),
-          ),
-          const SizedBox(height: 6),
-          for (final t in shown)
-            Card(
-              child: ListTile(
-                title: Text(_symbol(t)),
-                subtitle: Text(_line(t)),
-                isThreeLine: t['status'] == 'CLOSED',
-                trailing: t['status'] == 'CLOSED' ? Text(signedInr(t['realised_net'])) : null,
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => TradeDetailPage(api: widget.api, trade: t))),
+    // The two controls stay put; only the list below them shows the loading, empty and error
+    // states, so "No Open trades." appears where the trades would be, not above the tabs.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Portfolios as tabs, the same control as the All/Open/Closed row below. Four names
+              // need a smaller label and tight padding to fit one row on a phone screen.
+              SegmentedButton<String>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
+                  padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6, vertical: 8)),
+                ),
+                segments: [
+                  for (final p in kPortfolios) ButtonSegment(value: p, label: Text(p)),
+                ],
+                selected: {_portfolio},
+                onSelectionChanged: (s) {
+                  _portfolio = s.first;
+                  _load();
+                },
               ),
+              const SizedBox(height: 10),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'All', label: Text('All')),
+                  ButtonSegment(value: 'Open', label: Text('Open')),
+                  ButtonSegment(value: 'Closed', label: Text('Closed')),
+                ],
+                selected: {_filter},
+                onSelectionChanged: (s) => setState(() => _filter = s.first),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: loadingOr(
+              loading: _loading,
+              error: _error,
+              empty: !_loading && shown.isEmpty && _error == null,
+              emptyText: _filter == 'All' ? 'No trades in $_portfolio.' : 'No $_filter trades.',
+              children: [
+                for (final t in shown)
+                  Card(
+                    child: ListTile(
+                      title: Text(_symbol(t)),
+                      subtitle: Text(_line(t)),
+                      isThreeLine: t['status'] == 'CLOSED',
+                      trailing:
+                          t['status'] == 'CLOSED' ? Text(signedInr(t['realised_net'])) : null,
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => TradeDetailPage(api: widget.api, trade: t))),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
+          ),
+        ),
+      ],
     );
   }
 

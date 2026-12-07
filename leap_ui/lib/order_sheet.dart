@@ -568,6 +568,13 @@ class _Tabs<T> extends StatelessWidget {
         ignoring: !enabled,
         child: SegmentedButton<T>(
           showSelectedIcon: false,
+          // Four portfolio names share the row on a phone, so the label is small and the padding
+          // tight: at the default size "Momentum" wrapped onto two lines.
+          style: const ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
+            padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6, vertical: 8)),
+          ),
           segments: [
             for (final (v, label) in options) ButtonSegment(value: v, label: Text(label)),
           ],
