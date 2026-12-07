@@ -73,3 +73,26 @@ def test_readout_realised_is_zero_without_sells(client):
 
 def _pid(client, name):
     return [p for p in client.get("/portfolios").json() if p["name"] == name][0]["id"]
+
+def test_a_cancelled_idea_is_not_open(client):
+    """No fills and nothing working: the trade is an idea, not an open position."""
+    tid = _trade(client)
+    oid = client.post("/orders", json={"trade_id": tid, "side": "BUY", "order_type": "LIMIT",
+                                       "qty": 10, "limit_price": "1400",
+                                       "validity": "GTC"}).json()["order_id"]
+    rows = client.get("/trades", params={"portfolio_id": _pid(client, "Momentum")}).json()
+    assert [r for r in rows if r["trade_id"] == tid][0]["has_live_order"] is True
+    assert client.post(f"/orders/{oid}/cancel").status_code == 200
+    rows = client.get("/trades", params={"portfolio_id": _pid(client, "Momentum")}).json()
+    row = [r for r in rows if r["trade_id"] == tid][0]
+    assert row["has_live_order"] is False and row["open_qty"] == 0
+
+
+def test_symbol_search_suggests_by_symbol_and_by_name(client):
+    hits = client.get("/instruments/search", params={"q": "RELIA"}).json()
+    assert "RELIANCE" in [h["symbol"] for h in hits]
+    assert hits[0]["instrument_key"].startswith("NSE_EQ|")
+    by_name = client.get("/instruments/search", params={"q": "reliance industries"}).json()
+    assert any(h["symbol"] == "RELIANCE" for h in by_name)
+    assert len(hits) <= 5
+    assert client.get("/instruments/search", params={"q": "r"}).json() == []

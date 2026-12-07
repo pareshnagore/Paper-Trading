@@ -234,6 +234,10 @@ class Api {
 
   Future<List<Map<String, dynamic>>> watchlists() async => _list(await _get('/watchlists'));
 
+  /// NSE equity suggestions for the add-symbol box: symbol prefix, then name matches.
+  Future<List<Map<String, dynamic>>> searchInstruments(String q, {int limit = 5}) async =>
+      _list(await _get('/instruments/search', {'q': q, 'limit': '$limit'}));
+
   Future<void> addWatchItem(String list, String symbol) async =>
       _post('/watchlists/$list/items', {'symbol': symbol});
 

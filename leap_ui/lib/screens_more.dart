@@ -228,8 +228,13 @@ class _TradeLogPageState extends State<TradeLogPage> {
     }
   }
 
+  /// Open means something is live: shares held, a working order, or a stop waiting for its fill.
+  /// A trade with no fills whose order was cancelled is an idea, not an open position.
+  static bool _isOpen(Map<String, dynamic> t) =>
+      (t['open_qty'] as int? ?? 0) > 0 || t['has_live_order'] == true;
+
   List<Map<String, dynamic>> get _shown => _trades.where((t) {
-        if (_filter == 'Open') return t['status'] != 'CLOSED';
+        if (_filter == 'Open') return _isOpen(t);
         if (_filter == 'Closed') return t['status'] == 'CLOSED';
         return true;
       }).toList();
@@ -294,6 +299,10 @@ class _TradeLogPageState extends State<TradeLogPage> {
   }
 
   static String _line(Map<String, dynamic> t) {
+    if (t['status'] != 'CLOSED' && !_isOpen(t)) {
+      return 'no live order: nothing filled, nothing working\n'
+          '${t['thesis'] ?? 'no thesis recorded'}';
+    }
     if (t['status'] != 'CLOSED') {
       return 'open ${t['open_qty']}  avg ${price(t['avg_cost'])}\n'
           '${t['thesis'] ?? 'no thesis recorded'}';

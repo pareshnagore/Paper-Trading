@@ -1139,6 +1139,12 @@ def list_trades(portfolio_id: str) -> list[dict]:
         stopped = {tid for (tid,) in c.execute(
             "SELECT DISTINCT trade_id FROM orders WHERE side = 'SELL' AND sl_kind IS NOT NULL "
             "AND triggered_at_ms IS NOT NULL")}
+        # Anything still working on the trade: a resting order or a pre-fill stop. A trade with no
+        # fills and nothing live is an idea whose order was cancelled — not an open position.
+        live = {tid for (tid,) in c.execute(
+            "SELECT DISTINCT trade_id FROM orders "
+            "WHERE status IN ('WAITING_TRIGGER','PENDING','PARTIALLY_FILLED')")}
+        live |= {tid for (tid,) in c.execute("SELECT trade_id FROM pending_stops")}
         out = []
         charges_by_trade = charge_store.by_trade(c, portfolio_id)
         for r in rows:
@@ -1156,7 +1162,8 @@ def list_trades(portfolio_id: str) -> list[dict]:
                         "realised_gross": r["realized_gross"], "opened_at_ms": opened,
                         "charges": str(charges.quantize(D("0.01"), rounding=ROUND_HALF_UP)),
                         "realised_net": str((gross - charges).quantize(D("0.01"), rounding=ROUND_HALF_UP)),
-                        "closed_at_ms": r["closed_at_ms"], "exit_how": exit_how})
+                        "closed_at_ms": r["closed_at_ms"], "exit_how": exit_how,
+                        "has_live_order": r["id"] in live})
         # Newest exit first; trades still open have no exit date and sort after the closed ones.
         out.sort(key=lambda x: (x["closed_at_ms"] is None, -(x["closed_at_ms"] or 0)))
         return out
@@ -1287,6 +1294,30 @@ def get_watchlists() -> list[dict]:
                               "WHERE watchlist_name = ? ORDER BY position, symbol", (name,)).fetchall()
             out.append({"name": name, "items": [dict(r) for r in items]})
         return out
+
+
+@app.get("/instruments/search")
+def search_instruments(q: str = "", limit: int = 5) -> list[dict]:
+    """NSE equity suggestions for the add-symbol box.
+
+    Symbol prefix first, then any substring of the symbol or the company name, so typing the name
+    works too. Fewer than two characters returns nothing: that is what a human is still typing.
+    """
+    term = q.strip().upper()
+    if len(term) < 2:
+        return []
+    starts, contains = [], []
+    for sym, hit in _master().items():
+        if sym.startswith(term):
+            starts.append((sym, hit))
+        elif term in sym or term in (hit.get("name") or "").upper():
+            contains.append((sym, hit))
+    starts.sort()
+    contains.sort()
+    out = []
+    for sym, hit in (starts + contains)[:max(1, min(limit, 10))]:
+        out.append({"symbol": sym, "name": hit.get("name"), "instrument_key": hit["instrument_key"]})
+    return out
 
 
 class WatchAddIn(BaseModel):

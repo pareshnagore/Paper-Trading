@@ -80,23 +80,7 @@ class _WatchlistPageState extends State<WatchlistPage> with SingleTickerProvider
   Future<void> _addSymbol() async {
     final sym = await showDialog<String>(
       context: context,
-      builder: (ctx) {
-        final c = TextEditingController();
-        return AlertDialog(
-          title: Text('Add to $_current'),
-          content: TextField(
-            controller: c,
-            autofocus: true,
-            textCapitalization: TextCapitalization.characters,
-            decoration: const InputDecoration(labelText: 'NSE symbol, e.g. RELIANCE'),
-            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Add')),
-          ],
-        );
-      },
+      builder: (ctx) => _SymbolSearchDialog(api: widget.api, listName: _current),
     );
     if (sym == null || sym.isEmpty) return;
     try {
@@ -384,4 +368,104 @@ String _signed(String? v) {
   final d = v == null ? null : double.tryParse(v);
   if (d == null) return '—';
   return '${d >= 0 ? '+' : ''}${d.toStringAsFixed(2)}';
+}
+
+
+/// Type-ahead for the add-symbol box: the first few matching NSE symbols, tap one to add it.
+class _SymbolSearchDialog extends StatefulWidget {
+  const _SymbolSearchDialog({required this.api, required this.listName});
+  final Api api;
+  final String listName;
+
+  @override
+  State<_SymbolSearchDialog> createState() => _SymbolSearchDialogState();
+}
+
+class _SymbolSearchDialogState extends State<_SymbolSearchDialog> {
+  final _controller = TextEditingController();
+  Timer? _debounce;
+  List<Map<String, dynamic>> _hits = [];
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String value) {
+    _debounce?.cancel();
+    setState(() {});                       // the Add button and the hint follow the typing
+    final q = value.trim();
+    if (q.length < 2) {
+      _hits = [];
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 250), () => _search(q));
+  }
+
+  Future<void> _search(String q) async {
+    setState(() => _busy = true);
+    try {
+      final hits = await widget.api.searchInstruments(q);
+      // Ignore a reply that arrived after the box moved on.
+      if (mounted && _controller.text.trim() == q) setState(() => _hits = hits);
+    } on ApiException {
+      if (mounted) setState(() => _hits = []);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final typed = _controller.text.trim().toUpperCase();
+    return AlertDialog(
+      title: Text('Add to ${widget.listName}'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(labelText: 'Symbol or company name'),
+              onChanged: _onChanged,
+              onSubmitted: (v) => Navigator.pop(context, v.trim().toUpperCase()),
+            ),
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
+            for (final h in _hits)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('${h['symbol']}'),
+                subtitle: Text('${h['name'] ?? ''}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => Navigator.pop(context, h['symbol'] as String),
+              ),
+            if (!_busy && typed.length >= 2 && _hits.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('No NSE equity matches.', style: TextStyle(fontSize: 12)),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: typed.isEmpty ? null : () => Navigator.pop(context, typed),
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
 }
