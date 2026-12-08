@@ -59,6 +59,12 @@ class _OrderSheetState extends State<OrderSheet> {
   String? _ltp;
   /// Free cash (cash minus reserved) of the selected portfolio, from the portfolio readout.
   double? _freeCash;
+  /// Equity of the selected portfolio: the base every risk figure is a percentage of.
+  double? _equity;
+  /// Aggregate open risk already committed by this portfolio's stops, in rupees.
+  double? _openRisk;
+  /// The sizing rule the backend applies (1% of equity per trade unless it changes there).
+  double? _riskPctPerTrade;
   /// Slot usage of the selected portfolio, when it has a cap (Volume). Null limit = no cap.
   int? _slotsUsed;
   int? _slotsLimit;
@@ -89,6 +95,9 @@ class _OrderSheetState extends State<OrderSheet> {
       if (match.isEmpty) return;
       final r = await widget.api.readout(match.first['id'] as String);
       _freeCash = double.tryParse('${r['free_cash']}');
+      _equity = double.tryParse('${r['equity']}');
+      _openRisk = double.tryParse('${r['open_risk']}');
+      _riskPctPerTrade = double.tryParse('${r['risk_pct_per_trade']}');
       _slotsUsed = r['slots_used'] as int?;
       _slotsLimit = r['slots_limit'] as int?;
       if (mounted) setState(() {});
@@ -130,6 +139,46 @@ class _OrderSheetState extends State<OrderSheet> {
         if (short)
           Text('Not enough free cash for this order.',
               style: TextStyle(fontSize: 12, color: scheme.error)),
+      ]),
+    );
+  }
+
+  /// What the stop costs if it is hit: the number that should decide the quantity.
+  ///
+  /// Shown only when a stop sits below the intended entry, so it never guesses. Charges are left
+  /// out on purpose: this is price risk. A stop is not a fill guarantee, hence "to stop".
+  Widget _riskLine(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final qty = int.tryParse(_qty.text.trim());
+    final entry = _estPrice;
+    final stop = double.tryParse(_stop.text.trim());
+    final equity = _equity;
+    if (_side != 'BUY' || _isEdit || qty == null || qty <= 0 || entry == null ||
+        stop == null || stop <= 0 || stop >= entry || equity == null || equity <= 0) {
+      return const SizedBox.shrink();
+    }
+    final risk = qty * (entry - stop);
+    final pct = risk / equity;
+    final rule = _riskPctPerTrade ?? 0.01;
+    final capQty = (equity * rule / (entry - stop)).floor();
+    final after = ((_openRisk ?? 0) + risk) / equity;
+    final overCap = qty > capQty;
+    final overWarn = after > 0.05;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          'Risk to stop ${inr(risk)} · ${(pct * 100).toStringAsFixed(2)}% of $_portfolio equity',
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+        ),
+        if (overCap)
+          Text('1% cap ≈ $capQty shares',
+              style: TextStyle(fontSize: 12, color: scheme.tertiary)),
+        if (overWarn)
+          Text(
+            'Portfolio risk after this ${(after * 100).toStringAsFixed(1)}% (warn at 5%)',
+            style: TextStyle(fontSize: 12, color: scheme.error),
+          ),
       ]),
     );
   }
@@ -497,6 +546,7 @@ class _OrderSheetState extends State<OrderSheet> {
               TextField(
                 controller: _stop,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
                     labelText: 'Stop price (optional, below entry)'),
               ),
@@ -506,6 +556,7 @@ class _OrderSheetState extends State<OrderSheet> {
                 decoration: const InputDecoration(labelText: 'Thesis (optional)'),
               ),
             _fundsLine(context),
+            _riskLine(context),
             _slotsLine(context),
             if (_isEdit && isBuy) _protectionCard(context),
             if (_type == 'TRIGGER' && !_triggerValid)

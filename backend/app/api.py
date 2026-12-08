@@ -42,6 +42,7 @@ from app.engine import stops as sp
 from app.engine.stop_wiring import StopWiring
 from app.store import sell_legs
 from app.eod.scheduler import EodScheduler
+from app.push.reminders import ReminderScheduler
 from app.store import charges as charge_store
 from app.store import cutoff
 from app.store import ledger
@@ -208,6 +209,9 @@ async def _lifespan(_app: FastAPI):
     eod_task = asyncio.create_task(_State.eod.run_forever(stop))
     # Next-session exits: place the scheduled sell at the open, convert stale limits at +15 min.
     next_task = asyncio.create_task(next_session_loop.run_forever(_State.db_path, stop))
+    # 15:20 reminder on every trading day: check the volume scan before the close.
+    reminder = ReminderScheduler(_State.db_path)
+    reminder_task = asyncio.create_task(reminder.run_forever(stop))
     # Token from algo's file (VM only): LEAP_TOKEN_FILE set means "read the token from this file".
     token_task = None
     token_file = os.environ.get("LEAP_TOKEN_FILE")
@@ -233,6 +237,7 @@ async def _lifespan(_app: FastAPI):
         await task
         await eod_task
         await next_task
+        await reminder_task
         if token_task is not None:
             await token_task
 

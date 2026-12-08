@@ -142,6 +142,8 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
         "market_value": str(market_value),
         "equity": str(equity),
         "open_risk": str(open_risk),
+        # The sizing rule itself, so the app can show "1% cap" without repeating the constant.
+        "risk_pct_per_trade": str(RISK_PCT),
         "open_risk_pct": None if equity <= D0 else str((open_risk / equity).quantize(Decimal("0.0001"))),
         "realised_gross": str(realised.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         "realised_net": str(realised_net.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
