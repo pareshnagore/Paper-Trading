@@ -4,6 +4,62 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ---
 
+## Paper-trading session, 7-8 Dec 2026 (Chat 15: simplification pass, live-order truth, symbol search, risk line, 15:20 reminder)
+
+**Asked for:** "can we simplify codebase keeping whole functionality as is", then a run of fixes and two new
+behaviours. Deployed to the VM and installed on the phone as `6d20374`.
+
+**Simplification (behaviour unchanged, suite green at every step):**
+- Schema creation, the 8 migrations, the charges backfill and the WAL pragma run once per process and path
+  instead of on every open (`store._schema_ready`, `reset_schema_cache()`); open 4.1 ms -> 1.3 ms. Three
+  tests manufacture a legacy database behind the cache's back and now reset it.
+- `_db()` contextmanager across the handlers; `api.py` 1434 -> 1358 lines. `WATCHLIST_NAMES = PORTFOLIOS`,
+  watchlist names read once per poll, quotes reused instead of fetched twice. `ledger._replay` is the one
+  moving-average replay. Flutter: dead screens/widgets deleted (`screens.dart` 430 -> 106 lines), private
+  money formatters replaced by `format.price()`. Test fixtures consolidated in `conftest.py`. Net -383 lines.
+
+**Bugs found and fixed:**
+- 16:30 EOD captured its instrument list at startup, so a symbol added during the day was never collected.
+- The "stop would fire at once" gate lived on `POST /trades/{id}/stops` only; buy-with-stop, PATCH on an SL
+  and the app's sell edit all bypassed it. Now one `sell_legs.check_not_breached` with the trade's last price.
+- `market_hours` day walk had forward/backward strictness inverted.
+- DP charge rows named the instrument key instead of the symbol; `compute()` takes a label and a one-time
+  `dp_basis_symbol` backfill rewrote history (live rows read `ANANTRAJ`).
+- "Open" meant `status != CLOSED`, so a cancelled idea with no fills sat in Open for ever (`tr_1ac96a03`,
+  ETERNAL). `GET /trades` now returns `has_live_order`; Open = `open_qty > 0 or has_live_order`, and the row
+  reads "no live order: nothing filled, nothing working". Stored status left alone.
+
+**Built:**
+- `GET /instruments/search?q=` (symbol prefix first, then name; 5 hits) and a 250 ms type-ahead add box with
+  tap-to-add. The suggestion list scrolls under the fixed box; it overflowed 18 px with the keyboard up.
+- Trade log portfolio dropdown became a segmented control matching All/Open/Closed; then all three rows of
+  four portfolio names were sized to fit one line (12 pt, tight padding) on watchlist, trade log, order sheet.
+- Trade log keeps its controls above the list, so an empty state reads where the trades would be.
+- Buy sheet: `Risk to stop Rs X . Y% of <portfolio> equity`, `1% cap ~ N shares` when the size breaks the
+  rule, `Portfolio risk after this X%` when aggregate open risk would pass 5%. Equity is the base, charges
+  excluded, readout publishes `risk_pct_per_trade`. Later that day the owner removed "(warn at 5%)".
+- 15:20 IST reminder every trading day: push `Volume scan` / "Check Volume Scan in Chartink", from a
+  scheduler in the API process, keyed `SCAN:<date>`, silent on weekends and holidays, and it logs + skips a
+  year with no calendar instead of raising.
+
+**Decisions (owner, 8 Dec):** the 16:30 day summary stays silent on days with no fills, charges or open
+positions (no heartbeat); the reminder lives in the API process and fires every trading day; risk is based on
+portfolio equity, worded "risk to stop", charges excluded; the conditional lines ship now. The 2027 holiday
+calendar is still due before year-end, understood.
+
+**Verified:** backend 402 pass (388 before), Flutter 21 pass, analyze clean. Live on the VM: 8 Dec feed
+09:15:02.9 -> 15:30:00.6 with 150,071 frames and the last exchange packet at 15:29:59.688 (no freeze in
+15:20-15:30); EOD collected all 25 watchlist instruments at 16:30; the 7 Dec day summary was delivered, the
+8 Dec one withheld for lack of activity. Risk line, tabs, type-ahead and the empty state were each checked on
+the phone by screenshot.
+
+**Open:** the owner did not get to run the live-market checklist (office work), so no live fills, stops or
+triggers were exercised this session; the 15:20 reminder's first real delivery lands on 9 Dec; the 2027
+holiday calendar; a per-window intraday probe at 15:25 was offered but not built. A white sliver on the left
+edge of every screen was identified as the phone's Edge Panel handle, not the app.
+
+---
+
 ## Paper-trading session, 6 Dec 2026 (Chat 14: alert gaps on the order path, exit-all gate, stop sizing, legacy stop row)
 
 Owner picked items 2, 3, 4, 5 and 12 from the 4 Dec to-do. All five are built and tested on the PC. **Not deployed** (owner: deploy later).

@@ -44,6 +44,60 @@ STATUS.bak-*.md files; do not work from them.
 
 ## Done (built and verified)
 
+### Simplification pass, and the 7-8 Dec fixes (8 Dec 2026, deployed)
+
+Owner's request was "simplify the codebase keeping whole functionality as is". The refactors were
+behaviour-preserving with the suite green at every step; the bugs found on the way were fixed separately,
+each with a test that fails without the fix.
+
+- Schema and migrations run once per process and path (`store._schema_ready`, `reset_schema_cache()`).
+  `PRAGMA journal_mode = WAL` (a property of the file) and the 250-line schema were being paid on every
+  open. Open cost 4.1 ms -> 1.3 ms. Three tests manufacture a legacy database and now reset the cache.
+- `_db()` contextmanager across the API handlers (`api.py` 1434 -> 1358 lines). `WATCHLIST_NAMES = PORTFOLIOS`;
+  the watchlist name list is read once per poll instead of four blind `INSERT OR IGNORE`; the quotes endpoint
+  reuses the REST dict it already fetched. `ledger._replay` is the single moving-average replay behind
+  `trade_book()` and `position()`. Dead Flutter widgets and four private money formatters deleted
+  (`screens.dart` 430 -> 106 lines). Shared fixtures (`client`, `KEY`, `_depth_body`) moved to `conftest.py`.
+  Net -383 lines.
+- **EOD instrument list was frozen at startup**: a symbol added during the session was never collected that
+  night. Resolved per run now.
+- **The "would fire at once" stop gate existed on one door only** (`POST /trades/{id}/stops`). `POST /orders`
+  with an attached stop, `PATCH /orders/{id}` on an SL and the app's sell edit bypassed it. One rule now
+  (`sell_legs.check_not_breached`), fed with the trade's last price.
+- `market_hours` day walk had forward and backward strictness inverted; fixed in the single walk behind
+  every open/close lookup.
+- DP charge rows named the instrument key (`NSE_EQ|INE002A01018`). `charges.compute()` takes a label, with a
+  one-time `dp_basis_symbol` backfill; live rows read `ANANTRAJ`.
+- **A trade is open only if something is live.** `GET /trades` returns `has_live_order` (a working order, or
+  a stop waiting for its fill). The app's Open filter is `open_qty > 0 or has_live_order`; a never-filled,
+  cancelled idea now reads "no live order: nothing filled, nothing working" instead of posing as a position.
+  The stored status is untouched: `PENDING` is history, not a claim that an order is waiting.
+- **Watchlist add is a type-ahead**: `GET /instruments/search?q=` over the cached NSE master (symbol prefix
+  first, then symbol or company-name match, 5 hits). The add box waits 250 ms after typing, lists the matches
+  and adds on tap; typing a full symbol still works. The list scrolls under the fixed box (it overflowed by
+  18 px once the keyboard was up).
+- **Four portfolio names fit one row**: 12 pt labels with tight padding on the watchlist TabBar, the trade-log
+  control and the order sheet (they were truncated, wrapped and clipped respectively). The trade log keeps
+  both of its controls above the list, so "No Open trades." reads where the trades would be.
+- **Buy sheet shows the risk to the stop**: `Risk to stop Rs X . Y% of <portfolio> equity`, plus
+  `1% cap ~ N shares` when the quantity exceeds the sizing rule and `Portfolio risk after this X%` when the
+  trade would take aggregate open risk past 5%. Base is portfolio equity (the base the 1%/5% rules already
+  use), charges are excluded on purpose, and the wording is "to stop" because a market exit is not a fill
+  guarantee. The readout publishes `risk_pct_per_trade`, so the 1% rule lives in one place.
+- **15:20 IST reminder every trading day** (`app/push/reminders.py`, inside the API process): push
+  `Volume scan` / "Check Volume Scan in Chartink", keyed `SCAN:<date>` so a restart cannot repeat it. Weekend,
+  holiday and unknown-year days are skipped; an unknown year logs and moves on instead of raising.
+- The funds and risk lines retry the readout once: a cold start on mobile data dropped the first request and
+  the sheet showed "Free cash unavailable".
+- Tests: backend 402 pass (388 before; 7 in `tests/test_reminder.py`, 2 for the live-order filter and the
+  instrument search). Flutter 21 pass, `flutter analyze` clean.
+- Deployed 8 Dec: VM pulled `6d20374`, `app/` rsynced, service restarted 22:21:35
+  (`reminder: next at 2026-12-09T15:20:00+05:30`); APK installed 22:23 and again 22:35 after the wording change.
+- Live day 8 Dec (owner did not trade): feed 09:15:02.9 -> 15:30:00.6, 150,071 frames, last exchange packet
+  15:29:59.688, so no pre-close freeze inside 15:20-15:30. EOD 16:30 collected all 25 watchlist instruments,
+  no daily-close stop waiting. The day-summary push was correctly withheld (no fills, no charges, no open
+  positions); the 7 Dec summary had been delivered at 16:30.
+
 ### Push notifications (6 Dec 2026, deployed)
 
 Backend sends through the same Firebase project the Sirious app used (`sirious-2026`); leap is a second
@@ -422,6 +476,12 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - The first stop on a position must sit below average cost. Later moves may go above cost.
 - Sizing: 1% of equity risk per trade by default, floored, capped by free cash. Manual quantity allowed.
 - Open-risk warning at 5% of equity; warnings never block orders in v1.
+- The 16:30 day-summary push is silent on a day with no fills, no charges and no open positions
+  (owner, 8 Dec 2026). Silence means nothing happened, not that the job failed.
+- A 15:20 IST reminder, "Check Volume Scan in Chartink", fires every trading day from the API process
+  (owner, 8 Dec 2026).
+- Risk on the buy sheet is measured to the stop, as a share of that portfolio's equity, excluding charges
+  (owner, 8 Dec 2026). The 5% aggregate warning shows only the percentage, without the threshold in the text.
 - Trigger BUY: basis is LTP; limit at or above trigger; below trigger is rejected (app greys the button).
 - Stop-loss rows in `stop_rules` are read-only history from before 25 Nov 2026.
 - Volume (scan) portfolio, owner 6 Dec 2026: ₹5,00,000, five slots, about ₹1 lakh per position, no 1% risk

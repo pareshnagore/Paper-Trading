@@ -87,22 +87,28 @@ class _OrderSheetState extends State<OrderSheet> {
     _loadFunds();
   }
 
-  /// Free cash for the selected portfolio. Unknown leaves the funds line hidden, not zero.
+  /// Free cash, equity and open risk for the selected portfolio. Unknown leaves the lines hidden
+  /// rather than showing a wrong number; placing still checks cash on the backend.
   Future<void> _loadFunds() async {
-    try {
-      final pfs = await widget.api.portfolios();
-      final match = pfs.where((p) => p['name'] == _portfolio);
-      if (match.isEmpty) return;
-      final r = await widget.api.readout(match.first['id'] as String);
-      _freeCash = double.tryParse('${r['free_cash']}');
-      _equity = double.tryParse('${r['equity']}');
-      _openRisk = double.tryParse('${r['open_risk']}');
-      _riskPctPerTrade = double.tryParse('${r['risk_pct_per_trade']}');
-      _slotsUsed = r['slots_used'] as int?;
-      _slotsLimit = r['slots_limit'] as int?;
-      if (mounted) setState(() {});
-    } on ApiException {
-      // Funds line is informational; placing still checks cash on the backend.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final pfs = await widget.api.portfolios();
+        final match = pfs.where((p) => p['name'] == _portfolio);
+        if (match.isEmpty) return;
+        final r = await widget.api.readout(match.first['id'] as String);
+        _freeCash = double.tryParse('${r['free_cash']}');
+        _equity = double.tryParse('${r['equity']}');
+        _openRisk = double.tryParse('${r['open_risk']}');
+        _riskPctPerTrade = double.tryParse('${r['risk_pct_per_trade']}');
+        _slotsUsed = r['slots_used'] as int?;
+        _slotsLimit = r['slots_limit'] as int?;
+        if (mounted) setState(() {});
+        return;
+      } on ApiException {
+        // A cold start on mobile data drops the first request often enough to retry once.
+        if (attempt == 1 || !mounted) return;
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+      }
     }
   }
 
@@ -176,7 +182,7 @@ class _OrderSheetState extends State<OrderSheet> {
               style: TextStyle(fontSize: 12, color: scheme.tertiary)),
         if (overWarn)
           Text(
-            'Portfolio risk after this ${(after * 100).toStringAsFixed(1)}% (warn at 5%)',
+            'Portfolio risk after this ${(after * 100).toStringAsFixed(1)}%',
             style: TextStyle(fontSize: 12, color: scheme.error),
           ),
       ]),
