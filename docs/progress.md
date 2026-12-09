@@ -38,10 +38,18 @@ clean. The migration was also rehearsed on a copy of the real `data/paper.db` wi
 `scripts/migrate_copy_check.py`: all 21 orders, 1 pending stop, 28 executions and 12 trades intact, both CHECKs
 widened, `foreign_key_check` empty, indexes rebuilt, and a trailing stop set and trailed on a live position.
 
-**Open:** nothing is deployed. The VM still runs `6d20374` with no trailing stop, so the app on the phone has
-no Trail chip; deploying is a backend restart (the migration runs on connect) plus an APK rebuild, at the
-owner's word. The 2027 holiday calendar and the per-window intraday probe from chat 15 are still open, and the
-live-market checklist (fills, stops, triggers) has still not been run on the phone.
+**Deployed 9 Dec, 07:15:54 IST** (before the 09:15 open) and installed on the phone at 07:18. The five changed
+backend files were first proved identical to the deployed commit, installed as `.new` with a compile step and
+moved in, and the migration was dry-run on a consistent copy of the live database before `systemctl restart
+leap`. Live database backup: `data/backup/paper-before-trailing-20261209-0715.db`; replaced files kept as
+`<file>.pre-trailing-20261209`. Verified afterwards: CHECKs widened, `trail_gap`/`hwm_price` on the live
+`orders`, `foreign_key_check` empty, `uq_one_active_sl` present, row counts unchanged, `/orders` serving the new
+fields, alerts empty, feed runner up, the 15:20 reminder re-armed for today, and the phone reaching the API
+within seconds of install.
+
+**Open:** the live database has no open positions, so nothing was trailed for real yet — the first live trailing
+stop is the owner's to place, and the live-market checklist (a fill, a stop firing, a trigger) is still unrun.
+The 2027 holiday calendar and the per-window intraday probe at 15:25 remain open from chat 15.
 
 ---
 

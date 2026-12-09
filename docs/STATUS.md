@@ -4,14 +4,16 @@ Updated 9 Dec 2026, 01:45 IST. Source of truth for the project. Older notes are 
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
-- **Pending deploy:** the trailing stop (`TRAILING_GAP`, built and tested on the PC 9 Dec, commit `c8b8f37`)
-  is **not on the VM**. Deploying it is a backend restart: the migration on connect rebuilds `orders` and
-  `pending_stops` to widen the stop-kind CHECK and add the trailing columns. Run
-  `scripts/migrate_copy_check.py <copy of the live paper.db>` first; the APK needs rebuilding only for the
-  new Trail chip.
+- **Deployed 9 Dec 07:15:54 IST:** the trailing stop (`TRAILING_GAP`, commit `c8b8f37`). The five backend files
+  were checksum-matched to the commit before shipping (`*.pre-trailing-20261209` kept beside each), the migration
+  was dry-run on a consistent copy of the live database first, then the restart ran it for real. Backup:
+  `data/backup/paper-before-trailing-20261209-0715.db` (25 orders, 1 pending stop, 31 executions, 12 trades,
+  integrity ok). Verified after: both stop-kind CHECKs widened, `trail_gap`/`hwm_price` on the live `orders`,
+  `foreign_key_check` empty, `uq_one_active_sl` present, row counts unchanged, `/orders` serves the new fields,
+  alerts empty, feed runner up. APK rebuilt and installed 07:18, phone connected to the API at once.
 - **Live backend is the VM** (`vmi`, e2-micro): systemd unit `leap` (enabled, Restart=always), bound to
-  `100.80.104.20:8000` (Tailscale only). Unit: /etc/systemd/system/leap.service. Committed code `a5c6846` (2 Dec). Since 4 Dec 14:27 the VM also runs the avg-fill backend change,
-  copied from the PC working tree (not committed yet; see Done).
+  `100.80.104.20:8000` (Tailscale only). Unit: /etc/systemd/system/leap.service. The VM keeps **no git
+  checkout**: it runs a file copy of commit `c8b8f37` (9 Dec), so a deploy is a checksum-matched copy, not a pull.
   `LEAP_TOKEN_FILE` points at algo's token file. Live data: `~/leap/data/paper.db`, `eod.db`,
   `config/watchlist.txt` (copied from PC 1 Dec 06:44, sha256 verified).
 - **Deployed 6 Dec 2026:** 06:25 the order-path alerts, stop sizing, protection reads and realised-P&L; 10:05
@@ -24,8 +26,8 @@ STATUS.bak-*.md files; do not work from them.
   (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
   as `~/algo/ingestion/minute_ohlc_job_v1.py`. Coverage on 3 Dec: 495 of 495 returned candles. Details: progress.md, 3 Dec.
 - **PC backend is not used and not running.** One writer per database: the VM only.
-- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 4 Dec 14:29 IST (includes
-  the avg-fill change).
+- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 9 Dec 07:18 IST (the
+  trailing stop and its Trail chip; every earlier feature included).
   Phone Tailscale must be on to reach the VM.
 - **Upstox token:** read from algo's token file (`~/algo/auth/upstox_access_token.json`, refreshed by
   algo's 05:50 cron) by a watcher every 60 s. A Session-tab paste also works, but the file overwrites it
@@ -48,7 +50,7 @@ STATUS.bak-*.md files; do not work from them.
 
 ## Done (built and verified)
 
-### Trailing stop (TRAILING_GAP) (9 Dec 2026, built and tested on the PC; not deployed)
+### Trailing stop (TRAILING_GAP) (9 Dec 2026, deployed 07:15 IST)
 
 Owner's call: the gap is quoted in **rupees per share** (not a percentage), the high-water mark **carries
 across the session close**, and the buy sheet may carry a trailing bracket.
@@ -90,6 +92,17 @@ across the session close**, and the buy sheet may carry a trailing bracket.
 - Migration rehearsed on a copy of the real `data/paper.db` (`scripts/migrate_copy_check.py`): 21 orders,
   1 pending stop, 28 executions and 12 trades intact, both CHECKs widened, `foreign_key_check` empty, indexes
   rebuilt, and a trailing stop set and trailed on a real open position.
+- **Deployed 9 Dec 07:15:54 IST** (before the 09:15 open): the five changed backend files were first proved
+  identical to commit `c8b8f37` and to `6d20374` before the copy, then installed as `.new` with a compile step
+  and moved in; the migration was dry-run on a consistent copy of the live database (rows identical, CHECKs
+  widened, `foreign_key_check` empty) before `systemctl restart leap`. Backup
+  `data/backup/paper-before-trailing-20261209-0715.db`; every replaced file kept as
+  `<file>.pre-trailing-20261209`. After the restart: `trail_gap` and `hwm_price` exist on the live `orders`,
+  `uq_one_active_sl` is present, row counts unchanged, `/orders` serves the new fields, alerts empty, feed
+  runner up, reminder re-armed for `2026-12-09T15:20:00+05:30`. The live database had no open positions, so the
+  trial stop in the dry run created none (expected). APK rebuilt with `LEAP_API=http://100.80.104.20:8000` and
+  installed 07:18; the phone was talking to the API (`/session/status`, `/push/token`, watchlist quotes) within
+  seconds.
 
 ### Simplification pass, and the 7-8 Dec fixes (8 Dec 2026, deployed)
 

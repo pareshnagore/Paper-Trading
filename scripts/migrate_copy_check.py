@@ -17,7 +17,15 @@ from decimal import Decimal as D
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
-sys.path.insert(0, str(HERE.parents[1] / "backend"))
+# Find the backend package: the repo checkout (scripts/ beside backend/), the VM layout
+# (~/leap/backend), or a script dropped next to the backend directory.
+for cand in (HERE.parents[1] / "backend", Path.home() / "leap" / "backend",
+             HERE.parent / "backend", Path.cwd() / "backend", Path.cwd()):
+    if (cand / "app" / "store" / "store.py").is_file():
+        sys.path.insert(0, str(cand))
+        break
+else:
+    raise SystemExit(f"app package not found near {HERE}")
 
 DB = Path(sys.argv[1] if len(sys.argv) > 1
           else "C:/Users/pares/AppData/Local/hermes/cache/scratch/migtest/paper-copy.db")
