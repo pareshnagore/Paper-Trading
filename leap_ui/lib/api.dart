@@ -92,6 +92,7 @@ class Api {
     String validity = 'GTC',
     String? stopKind,
     String? stopPrice,
+    String? trailGap,
   }) async {
     final body = <String, dynamic>{
       'trade_id': tradeId,
@@ -100,8 +101,12 @@ class Api {
       'qty': qty,
       'validity': validity,
       'limit_price': ?limitPrice,
-      if (stopPrice != null)
-        'stop': {'kind': stopKind ?? 'INTRADAY_HARD', 'stop_price': stopPrice},
+      if (stopPrice != null || trailGap != null)
+        'stop': {
+          'kind': stopKind ?? 'INTRADAY_HARD',
+          'stop_price': ?stopPrice,
+          'trail_gap': ?trailGap,
+        },
     };
     return Map<String, dynamic>.from(await _post('/orders', body));
   }
@@ -157,6 +162,7 @@ class Api {
     String? limitPrice,
     String? slKind,
     String? triggerPrice,
+    String? trailGap,
   }) async =>
       Map<String, dynamic>.from(await _patch('/orders/$orderId', {
         'qty': qty,
@@ -165,19 +171,24 @@ class Api {
         'limit_price': ?limitPrice,
         'sl_kind': ?slKind,
         'trigger_price': ?triggerPrice,
+        'trail_gap': ?trailGap,
       }));
 
 
+  /// Protect a trade. For TRAILING_GAP send trailGap instead of stopPrice: the trigger is the
+  /// live price minus the gap and then follows every new high.
   Future<Map<String, dynamic>> setStop({
     required String tradeId,
     required String kind,
-    required String stopPrice,
+    String? stopPrice,
+    String? trailGap,
     int? qty,
     String? plannedEntry,
   }) async =>
       Map<String, dynamic>.from(await _post('/trades/$tradeId/stops', {
         'kind': kind,
-        'stop_price': stopPrice,
+        'stop_price': ?stopPrice,
+        'trail_gap': ?trailGap,
         'qty': ?qty,
         'planned_entry': ?plannedEntry,
       }));

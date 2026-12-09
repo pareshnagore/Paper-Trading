@@ -338,6 +338,7 @@ class _OrderCard extends StatelessWidget {
       'INTRADAY_HARD' => 'Instant',
       'CANDLE15_CLOSE' => '15-min close',
       'DAILY_CLOSE' => 'EOD close',
+      'TRAILING_GAP' => 'Trailing',
       _ => null,
     };
     final priceText = o['limit_price'] != null ? '₹${o['limit_price']}' : 'Market';
@@ -382,7 +383,11 @@ class _OrderCard extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
                         child: Text(
-                            slRule == null ? 'Trigger ₹$trigger' : 'Trigger ₹$trigger · $slRule',
+                            o['trail_gap'] != null
+                                ? 'Stop ₹$trigger · Trail ₹${o['trail_gap']}'
+                                : (slRule == null
+                                    ? 'Trigger ₹$trigger'
+                                    : 'Trigger ₹$trigger · $slRule'),
                             style: tt.bodySmall),
                       ),
                     const SizedBox(height: 8),

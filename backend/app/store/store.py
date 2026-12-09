@@ -62,6 +62,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     _migrate_watchlist_position(conn)
     _migrate_sl_orders(conn)
     _migrate_order_qty_follows(conn)
+    _migrate_trailing_stops(conn)
     _migrate_portfolio_max_positions(conn)
     _ensure_sl_index(conn)
     _migrate_trade_status(conn)
@@ -274,6 +275,62 @@ def _migrate_order_qty_follows(conn: sqlite3.Connection) -> None:
     except Exception:
         conn.execute("ROLLBACK")
         raise
+
+
+def _migrate_trailing_stops(conn: sqlite3.Connection) -> None:
+    """Widen the stop-kind CHECK and add the trailing columns on orders and pending_stops.
+
+    A CHECK constraint cannot be altered in place, so both tables are rebuilt from schema.sql the
+    safe way: create <table>_new, copy the shared columns, drop the old table, rename the new one
+    into place (never rename the live table: SQLite rewrites the child foreign keys to the backup
+    name). Rows keep every value they had; the trailing columns start NULL. Idempotent: nothing to
+    do once both definitions accept TRAILING_GAP.
+    """
+    import re
+
+    schema = SCHEMA_PATH.read_text(encoding="utf-8")
+    stale = []
+    for table in ("orders", "pending_stops"):
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name = ?",
+                           (table,)).fetchone()
+        if row is not None and "TRAILING_GAP" not in row[0]:
+            stale.append(table)
+    if not stale:
+        return
+
+    def current_ddl(table: str) -> str:
+        m = re.search(rf"CREATE TABLE IF NOT EXISTS {table} \(.*?\n\);", schema, re.S)
+        if m is None:
+            raise RuntimeError(f"{table} DDL not found in schema.sql")
+        return m.group(0).replace(f"CREATE TABLE IF NOT EXISTS {table} (",
+                                  f"CREATE TABLE {table}_new (")
+
+    old_cols = {t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")] for t in stale}
+    conn.execute("PRAGMA foreign_keys = OFF")  # required for the table rebuild (SQLite procedure)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for table in stale:
+            conn.execute(current_ddl(table))
+            shared = [c for c in old_cols[table]
+                      if c in {r[1] for r in conn.execute(f"PRAGMA table_info({table}_new)")}]
+            cols = ", ".join(shared)
+            conn.execute(f"INSERT INTO {table}_new ({cols}) SELECT {cols} FROM {table}")
+            conn.execute(f"DROP TABLE {table}")
+            conn.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+            if table == "orders":
+                # Dropping a table drops its indexes. uq_one_active_sl is recreated right after by
+                # _ensure_sl_index; these two belong to the table itself.
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_trade ON orders(trade_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    bad = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if bad:
+        raise RuntimeError(f"foreign key check failed after the trailing-stop migration: {bad[:5]}")
 
 
 def _migrate_portfolio_max_positions(conn: sqlite3.Connection) -> None:
@@ -581,8 +638,9 @@ def apply_snapshot(conn, order_id: str, snapshot: DepthSnapshot) -> dict:
             charge_store.record_for_trade(conn, order["trade_id"])
         if side is Side.BUY and result.filled_qty > 0:
             # First buy fill opens the position: a pending stop becomes a stop-loss sell now.
+            # The fill price is passed in: a pending trailing stop is anchored to it.
             from app.store import sell_legs
-            armed = sell_legs.convert_pending_stop(conn, order["trade_id"])
+            armed = sell_legs.convert_pending_stop(conn, order["trade_id"], result.fills[0].price)
             if armed is not None:
                 _audit(conn, "STOP_ARMED_ON_FILL", armed, f"buy={order_id}")
             # Later fills of a partly filled entry: an auto-sized stop follows the shares held.

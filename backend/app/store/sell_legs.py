@@ -66,12 +66,13 @@ def current_stop(conn, trade_id: str) -> dict | None:
     if sl is not None:
         return {"state": "ORDER", "order_id": sl["id"], "sl_kind": sl["sl_kind"],
                 "trigger_price": sl["trigger_price"], "qty": sl["qty"], "status": sl["status"],
-                "fired": sl["triggered_at_ms"] is not None, "breached_on": sl["breached_on"]}
+                "fired": sl["triggered_at_ms"] is not None, "breached_on": sl["breached_on"],
+                "trail_gap": sl["trail_gap"], "high": sl["hwm_price"]}
     p = pending_stop(conn, trade_id)
     if p is not None:
         return {"state": "PENDING_ENTRY", "order_id": None, "sl_kind": p["sl_kind"],
                 "trigger_price": p["trigger_price"], "qty": None, "status": "PENDING_ENTRY",
-                "fired": False, "breached_on": None}
+                "fired": False, "breached_on": None, "trail_gap": p["trail_gap"], "high": None}
     return None
 
 
@@ -87,18 +88,20 @@ def _reference(conn, trade_id: str, planned_entry: Decimal | None) -> Decimal:
 def _insert(conn, trade_id: str, side: str, otype: str, qty: int, limit: Decimal | None,
             validity: str, status: str, *, sl_kind: str | None = None,
             trigger: Decimal | None = None, parent: str | None = None,
-            reason: str | None = None, qty_follows_fill: bool = False) -> str:
+            reason: str | None = None, qty_follows_fill: bool = False,
+            trail_gap: Decimal | None = None, high: Decimal | None = None) -> str:
     """Raw insert. The caller owns the transaction."""
     oid = f"or_{uuid.uuid4().hex[:8]}"
     ts = st.now_ms()
     conn.execute(
         "INSERT INTO orders(id, trade_id, side, order_type, qty, limit_price, validity, status,"
         " filled_qty, reason, created_at_ms, updated_at_ms, trigger_price, sl_kind, parent_order_id,"
-        " qty_follows_fill)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+        " qty_follows_fill, trail_gap, hwm_price)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (oid, trade_id, side, otype, qty, None if limit is None else str(limit), validity, status,
          reason, ts, ts, None if trigger is None else str(trigger), sl_kind, parent,
-         int(qty_follows_fill)))
+         int(qty_follows_fill), None if trail_gap is None else str(trail_gap),
+         None if high is None else str(high)))
     return oid
 
 
@@ -109,41 +112,66 @@ def check_not_breached(kind: str, trigger: Decimal, last_price: Decimal | None,
     """Refuse a stop that is already breached on a position we hold.
 
     A stop at or above the last price fires on the very next tick: that is an instant market
-    exit, not protection. Only the intraday rules are measured against the last price; the
+    exit, not protection. Only the price-triggered rules are measured against the last price; the
     daily rule is measured against the official close instead (see the EOD scheduler).
     """
     if open_qty <= 0 or last_price is None:
         return
-    if kind in (sp.INTRADAY, sp.CANDLE15) and trigger >= last_price:
+    if kind in (sp.INTRADAY, sp.CANDLE15, sp.TRAILING) and trigger >= last_price:
         raise sp.StopError(f"stop {trigger} is at or above the last price {last_price}: "
                            "it would fire at once")
 
 
-def validate(conn, trade_id: str, kind: str, trigger: Decimal,
+def validate(conn, trade_id: str, kind: str, trigger: Decimal | None,
              planned_entry: Decimal | None = None,
-             last_price: Decimal | None = None) -> None:
-    """Refuse a stop that the rules do not allow. Writes nothing.
+             last_price: Decimal | None = None,
+             gap: Decimal | None = None) -> Decimal | None:
+    """Refuse a stop that the rules do not allow, and return the trigger to store.
 
     `last_price` is the live last traded price when the caller has one; without it the
     already-breached check cannot run (no book loaded yet).
+
+    A trailing stop is different from the price-triggered kinds: the owner gives the gap and the
+    trigger is derived from the live price (high-water mark minus gap). It is therefore not held
+    to the "first stop below average cost" rule, which exists to stop a fixed stop being placed
+    above the market — a derived trigger cannot be. With no live price, a trailing stop on a
+    position is refused; asked for before the entry fills it returns None, and the arming fill's
+    price anchors it (so a fill better than the limit can never place it above the market).
     """
     if kind not in sp.KINDS:
         raise sp.StopError(f"unsupported stop kind {kind}")
+    open_q, _ = ledger.position(conn, trade_id)
+    if kind == sp.TRAILING:
+        if gap is None or gap <= 0:
+            raise sp.StopError("a trailing stop needs a positive gap")
+        if last_price is None:
+            if open_q > 0:
+                raise sp.StopError("no live price: a trailing stop needs a price to anchor to")
+            return None
+        derived = sp.trailing_trigger(last_price, gap)
+        check_not_breached(kind, derived, last_price, open_q)
+        return derived
+    if trigger is None:
+        raise sp.StopError("a stop needs a trigger price")
     ref = _reference(conn, trade_id, planned_entry)
     initial = active_sl(conn, trade_id) is None and pending_stop(conn, trade_id) is None
     sp.validate_stop(kind, trigger, ref, initial=initial)
-    check_not_breached(kind, trigger, last_price, ledger.position(conn, trade_id)[0])
+    check_not_breached(kind, trigger, last_price, open_q)
+    return trigger
 
 
-def set_stop(conn, trade_id: str, kind: str, trigger: Decimal,
+def set_stop(conn, trade_id: str, kind: str, trigger: Decimal | None = None,
              planned_entry: Decimal | None = None, qty: int | None = None,
-             last_price: Decimal | None = None) -> dict:
+             last_price: Decimal | None = None, gap: Decimal | None = None) -> dict:
     """Protect a trade. Before the fill: a pending stop. After the fill: a stop-loss sell.
 
     Replacing an active stop-loss cancels it (reason STOP_REPLACED) and inserts the new one, so
     each version is its own order row. The new quantity defaults to the free shares.
+
+    TRAILING_GAP takes a gap instead of a price: the stored trigger is the live price minus the
+    gap and the high-water mark starts at that price. It then follows every new high (up only).
     """
-    validate(conn, trade_id, kind, trigger, planned_entry, last_price)
+    trigger = validate(conn, trade_id, kind, trigger, planned_entry, last_price, gap=gap)
     open_q, _ = ledger.position(conn, trade_id)
     old = active_sl(conn, trade_id)
     if old is not None and old["breached_on"] is not None:
@@ -154,12 +182,15 @@ def set_stop(conn, trade_id: str, kind: str, trigger: Decimal,
     if open_q == 0:
         with st._tx(conn):
             conn.execute("INSERT OR REPLACE INTO pending_stops(trade_id, sl_kind, trigger_price,"
-                         " planned_entry, created_at_ms) VALUES (?, ?, ?, ?, ?)",
-                         (trade_id, kind, str(trigger),
-                          None if planned_entry is None else str(planned_entry), ts))
-            st._audit(conn, "STOP_PENDING", trade_id, f"kind={kind} trigger={trigger}")
+                         " planned_entry, created_at_ms, trail_gap) VALUES (?, ?, ?, ?, ?, ?)",
+                         (trade_id, kind, None if trigger is None else str(trigger),
+                          None if planned_entry is None else str(planned_entry), ts,
+                          None if gap is None else str(gap)))
+            st._audit(conn, "STOP_PENDING", trade_id,
+                      f"kind={kind} trigger={trigger} gap={gap}")
         return {"state": "PENDING_ENTRY", "order_id": None, "sl_kind": kind,
-                "trigger_price": str(trigger), "qty": None}
+                "trigger_price": None if trigger is None else str(trigger),
+                "trail_gap": None if gap is None else str(gap), "qty": None}
 
     free = open_q - ledger.reserved_qty(conn, trade_id,
                                         exclude_order=old["id"] if old is not None else None)
@@ -174,15 +205,24 @@ def set_stop(conn, trade_id: str, kind: str, trigger: Decimal,
             st._audit(conn, "STOP_REPLACED", old["id"], f"by new stop, trigger {old['trigger_price']}")
         conn.execute("DELETE FROM pending_stops WHERE trade_id = ?", (trade_id,))
         oid = _insert(conn, trade_id, "SELL", "MARKET", qty, None, "GTC", "WAITING_TRIGGER",
-                      sl_kind=kind, trigger=trigger, qty_follows_fill=auto)
-        st._audit(conn, "STOP_SET", oid, f"trade={trade_id} kind={kind} trigger={trigger} qty={qty}")
-    return {"state": "ORDER", "order_id": oid, "sl_kind": kind, "trigger_price": str(trigger),
+                      sl_kind=kind, trigger=trigger, qty_follows_fill=auto, trail_gap=gap,
+                      high=last_price if kind == sp.TRAILING else None)
+        st._audit(conn, "STOP_SET", oid, f"trade={trade_id} kind={kind} trigger={trigger} "
+                                         f"qty={qty} gap={gap}")
+    return {"state": "ORDER", "order_id": oid, "sl_kind": kind,
+            "trigger_price": None if trigger is None else str(trigger),
+            "trail_gap": None if gap is None else str(gap),
+            "high": None if kind != sp.TRAILING else str(last_price),
             "qty": qty, "status": "WAITING_TRIGGER"}
 
 
-def convert_pending_stop(conn, trade_id: str) -> str | None:
+def convert_pending_stop(conn, trade_id: str, arm_price: Decimal | None = None) -> str | None:
     """Called inside apply_snapshot's transaction after a buy fill. Turns a pending stop into a
-    stop-loss sell once the position is open. No-op when nothing is pending or nothing is free."""
+    stop-loss sell once the position is open. No-op when nothing is pending or nothing is free.
+
+    A pending trailing stop is anchored to the fill that arms it: its trigger is that fill's price
+    minus the gap, so it can never start above the market.
+    """
     p = pending_stop(conn, trade_id)
     if p is None:
         return None
@@ -192,11 +232,20 @@ def convert_pending_stop(conn, trade_id: str) -> str | None:
     free = open_q - ledger.reserved_qty(conn, trade_id)
     if free <= 0:
         return None
+    if p["sl_kind"] == sp.TRAILING:
+        if arm_price is None:
+            return None     # no fill price to anchor to: stay pending until one arrives
+        high = Decimal(str(arm_price))
+        trigger = sp.trailing_trigger(high, Decimal(p["trail_gap"]))
+    else:
+        high, trigger = None, Decimal(p["trigger_price"])
     conn.execute("DELETE FROM pending_stops WHERE trade_id = ?", (trade_id,))
     oid = _insert(conn, trade_id, "SELL", "MARKET", free, None, "GTC", "WAITING_TRIGGER",
-                  sl_kind=p["sl_kind"], trigger=Decimal(p["trigger_price"]), qty_follows_fill=True)
+                  sl_kind=p["sl_kind"], trigger=trigger, qty_follows_fill=True,
+                  trail_gap=None if p["trail_gap"] is None else Decimal(p["trail_gap"]), high=high)
     st._audit(conn, "STOP_ARMED", oid,
-              f"from pending entry: kind={p['sl_kind']} trigger={p['trigger_price']} qty={free}")
+              f"from pending entry: kind={p['sl_kind']} trigger={trigger} qty={free} "
+              f"gap={p['trail_gap']} arm_price={arm_price}")
     return oid
 
 
@@ -232,18 +281,56 @@ def _fire(conn, oid: str, detail: str, ts_ms: int) -> None:
         st._audit(conn, "SL_TRIGGERED", oid, detail)
 
 
+def _trail(conn, oid: str, ltp: Decimal, gap: Decimal, high: str | None,
+           ts_ms: int) -> Decimal | None:
+    """Raise a trailing stop to the new high minus the gap. Up only.
+
+    Returns the new trigger, or None when the price did not make a new high (the stored trigger
+    stands). The high-water mark is stored on the order, so it survives a restart and the session
+    close: a GTC trailing stop resumes the next day at yesterday's high minus the gap.
+    No audit row per move: a fast market would write thousands. The order row holds the live
+    values, and the fired trigger records the final high and gap.
+    """
+    stored = Decimal(high) if high is not None else None
+    if stored is not None and ltp <= stored:
+        return None
+    trigger = sp.trailing_trigger(ltp, gap)
+    with st._tx(conn):
+        conn.execute("UPDATE orders SET hwm_price = ?, trigger_price = ?, updated_at_ms = ?"
+                     " WHERE id = ? AND status = 'WAITING_TRIGGER'",
+                     (str(ltp), str(trigger), ts_ms, oid))
+    return trigger
+
+
 def activate_intraday(conn, instrument_key: str, ltp: Decimal, ts_ms: int) -> list[str]:
+    """Fire the price-triggered stops on this instrument: instant, and the trailing gap.
+
+    A trailing stop is raised first (on a new high it cannot be breached by the same tick), then
+    tested against the same rule as an instant stop.
+    """
     rows = conn.execute(
-        "SELECT o.id, o.trade_id, o.trigger_price FROM orders o JOIN trades t ON t.id = o.trade_id "
-        "WHERE t.instrument_key = ? AND o.sl_kind = 'INTRADAY_HARD' AND o.status = 'WAITING_TRIGGER'",
-        (instrument_key,)).fetchall()
+        "SELECT o.id, o.trade_id, o.trigger_price, o.sl_kind, o.trail_gap, o.hwm_price "
+        "FROM orders o JOIN trades t ON t.id = o.trade_id "
+        "WHERE t.instrument_key = ? AND o.sl_kind IN ('INTRADAY_HARD', 'TRAILING_GAP') "
+        "AND o.status = 'WAITING_TRIGGER'", (instrument_key,)).fetchall()
     fired = []
-    for oid, tid, trig in rows:
-        if not sp.intraday_triggered(ltp, Decimal(trig)):
-            continue
+    for row in rows:
+        oid, tid, trig, kind = row["id"], row["trade_id"], row["trigger_price"], row["sl_kind"]
         if ledger.position(conn, tid)[0] <= 0:
             continue
-        _fire(conn, oid, f"ltp={ltp} trigger={trig}", ts_ms)
+        detail = f"ltp={ltp} trigger={trig}"
+        if kind == sp.TRAILING:
+            gap = row["trail_gap"]
+            if gap is None:
+                continue
+            raised = _trail(conn, oid, ltp, Decimal(gap), row["hwm_price"], ts_ms)
+            if raised is not None:
+                trig = raised
+            detail = (f"ltp={ltp} trigger={trig} gap={gap} high="
+                      f"{row['hwm_price'] if raised is None else ltp}")
+        if not sp.intraday_triggered(ltp, Decimal(trig)):
+            continue
+        _fire(conn, oid, detail, ts_ms)
         fired.append(oid)
     return fired
 
@@ -383,14 +470,43 @@ def exit_all(conn, trade_id: str) -> dict:
 
 # ---------- edit ----------
 
+def _dec_eq(a, b) -> bool:
+    """Text or Decimal prices compared by value: '3' and '3.00' are the same price."""
+    if a is None or b is None:
+        return a is None and b is None
+    return Decimal(str(a)) == Decimal(str(b))
+
+
+def _trailing_edit(order, gap: Decimal | None, last_price: Decimal | None):
+    """High-water mark, gap and derived trigger for an edited trailing stop.
+
+    The stored high is the anchor when the order already trails, so changing the gap moves the
+    same stop instead of re-anchoring it to today's price. An order that was another kind until
+    this edit has no high yet: it anchors at the live price.
+    """
+    if gap is None and order["trail_gap"] is not None:
+        gap = Decimal(order["trail_gap"])
+    if gap is None or gap <= 0:
+        raise sp.StopError("a trailing stop needs a positive gap")
+    high = Decimal(order["hwm_price"]) if order["hwm_price"] is not None else last_price
+    if high is None:
+        raise sp.StopError("no live price: a trailing stop needs a price to anchor to")
+    return high, gap, sp.trailing_trigger(high, gap)
+
+
 def edit_sell(conn, order_id: str, qty: int, *, kind: str, validity: str = "GTC",
               limit: Decimal | None = None, sl_kind: str | None = None,
-              trigger: Decimal | None = None, last_price: Decimal | None = None) -> dict:
-    """Edit an active sell. kind is LIMIT, MARKET or SL (SL needs sl_kind and trigger).
+              trigger: Decimal | None = None, last_price: Decimal | None = None,
+              gap: Decimal | None = None) -> dict:
+    """Edit an active sell. kind is LIMIT, MARKET or SL (SL needs sl_kind and, unless it trails,
+    a trigger).
 
     Rules: qty is checked against the free shares (other sells are never changed). A partly
     filled order can only change qty, down to the filled amount. A fired stop cannot be edited.
     Switching kind is allowed (for example SL -> LIMIT), and the trigger is cleared then.
+
+    TRAILING_GAP is edited by its gap: the trigger is re-derived from the stored high. A smaller
+    gap raises the stop, so it passes the same "at or above the last price" refusal as any stop.
     """
     o = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     if o is None:
@@ -406,10 +522,18 @@ def edit_sell(conn, order_id: str, qty: int, *, kind: str, validity: str = "GTC"
     filled = o["filled_qty"]
     cur_kind = "SL" if o["sl_kind"] else o["order_type"]
 
+    new_gap = new_high = None
     if kind == "SL":
         if sl_kind not in sp.KINDS:
-            raise ValueError("a stop-loss needs a rule: INTRADAY_HARD, CANDLE15_CLOSE or DAILY_CLOSE")
-        if trigger is None or trigger <= 0:
+            raise ValueError("a stop-loss needs a rule: INTRADAY_HARD, CANDLE15_CLOSE, DAILY_CLOSE "
+                             "or TRAILING_GAP")
+        if sl_kind == sp.TRAILING:
+            new_high, gap, trigger = _trailing_edit(o, gap, last_price)
+            new_gap = gap
+            # A smaller gap can raise the stop past the last price, which would fire on the next
+            # tick: the same refusal every other stop path uses.
+            check_not_breached(sl_kind, trigger, last_price, ledger.position(conn, o["trade_id"])[0])
+        elif trigger is None or trigger <= 0:
             raise ValueError("a stop-loss needs a positive trigger price")
         new_type, new_limit, new_sl, new_trigger = "MARKET", None, sl_kind, trigger
         new_status = "WAITING_TRIGGER"
@@ -423,17 +547,20 @@ def edit_sell(conn, order_id: str, qty: int, *, kind: str, validity: str = "GTC"
         raise ValueError(f"unknown sell kind {kind}")
 
     if filled > 0:
-        same = (kind == cur_kind and (kind == "SL" and sl_kind == o["sl_kind"]
-                                      and str(trigger) == o["trigger_price"]
-                                      or kind != "SL" and (kind != "LIMIT" or
-                                                           str(limit) == o["limit_price"])))
+        same = kind == cur_kind
+        if same and kind == "SL":
+            same = (sl_kind == o["sl_kind"] and _dec_eq(trigger, o["trigger_price"])
+                    and _dec_eq(new_gap, o["trail_gap"]))
+        elif same:
+            same = kind != "LIMIT" or _dec_eq(limit, o["limit_price"])
         if not same:
             raise ValueError(f"partly filled ({filled}): only the quantity can change")
         new_status = o["status"]
     if qty <= 0 or qty < filled:
         raise ValueError(f"qty must be at least the filled quantity {filled}")
 
-    if kind == "SL" and trigger is not None and str(trigger) != o["trigger_price"]:
+    if (kind == "SL" and sl_kind != sp.TRAILING and trigger is not None
+            and not _dec_eq(trigger, o["trigger_price"])):
         # Same guard as setting a stop: sliding an existing stop up past the last price would
         # fire it on the next tick, which is an exit nobody asked for on an edit. An unchanged
         # trigger leaves the order exactly as risky as it already was, so it is not re-judged.
@@ -451,7 +578,8 @@ def edit_sell(conn, order_id: str, qty: int, *, kind: str, validity: str = "GTC"
             (o["trade_id"], order_id)).fetchone()
         if other is not None:
             raise ValueError("another stop-loss is already active on this trade")
-        sp.validate_stop(sl_kind, trigger, _reference(conn, o["trade_id"], None), initial=False)
+        if sl_kind != sp.TRAILING:
+            sp.validate_stop(sl_kind, trigger, _reference(conn, o["trade_id"], None), initial=False)
 
     ts = st.now_ms()
     # A stop keeps following later fills only while its quantity is unchanged and it stays a stop.
@@ -459,13 +587,18 @@ def edit_sell(conn, order_id: str, qty: int, *, kind: str, validity: str = "GTC"
     with st._tx(conn):
         conn.execute(
             "UPDATE orders SET qty = ?, order_type = ?, limit_price = ?, sl_kind = ?, trigger_price = ?,"
-            " status = ?, validity = ?, qty_follows_fill = ?, updated_at_ms = ? WHERE id = ?",
+            " status = ?, validity = ?, qty_follows_fill = ?, trail_gap = ?, hwm_price = ?,"
+            " updated_at_ms = ? WHERE id = ?",
             (qty, new_type, None if new_limit is None else str(new_limit), new_sl,
-             None if new_trigger is None else str(new_trigger), new_status, validity, follows, ts,
-             order_id))
+             None if new_trigger is None else str(new_trigger), new_status, validity, follows,
+             None if new_gap is None else str(new_gap),
+             None if new_high is None else str(new_high), ts, order_id))
         st._audit(conn, "SELL_EDITED", order_id,
                   f"qty {o['qty']}->{qty} kind {cur_kind}->{kind} trigger {o['trigger_price']}->"
-                  f"{new_trigger} limit {o['limit_price']}->{new_limit} status {o['status']}->{new_status}")
+                  f"{new_trigger} limit {o['limit_price']}->{new_limit} status {o['status']}->"
+                  f"{new_status} gap {o['trail_gap']}->{new_gap} high {o['hwm_price']}->{new_high}")
     return {"order_id": order_id, "status": new_status, "qty": qty, "order_type": new_type,
             "sl_kind": new_sl, "trigger_price": None if new_trigger is None else str(new_trigger),
-            "limit_price": None if new_limit is None else str(new_limit), "validity": validity}
+            "limit_price": None if new_limit is None else str(new_limit), "validity": validity,
+            "trail_gap": None if new_gap is None else str(new_gap),
+            "high": None if new_high is None else str(new_high)}

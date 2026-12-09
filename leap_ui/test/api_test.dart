@@ -91,6 +91,33 @@ void main() {
     final body = jsonDecode(log.single.body) as Map<String, dynamic>;
     expect(body, {'qty': 10, 'limit_price': '1000', 'validity': 'GTC', 'kind': 'TRIGGER', 'trigger_price': '990'});
   });
+  test('a trailing stop is sent as a gap, never as a stop price', () async {
+    final log = <http.Request>[];
+    final api = _api((_) => http.Response(
+        jsonEncode({'order_id': 'or_5', 'sl_kind': 'TRAILING_GAP', 'trigger_price': '1440'}), 200), log);
+    final r = await api.setStop(tradeId: 'tr_1', kind: 'TRAILING_GAP', trailGap: '10', qty: 5);
+    expect(r['trigger_price'], '1440');
+    expect(log.single.url.path, '/trades/tr_1/stops');
+    final body = jsonDecode(log.single.body) as Map<String, dynamic>;
+    expect(body, {'kind': 'TRAILING_GAP', 'trail_gap': '10', 'qty': 5});
+    expect(body.containsKey('stop_price'), isFalse);
+  });
+  test('editing a trailing stop sends trail_gap and no trigger price', () async {
+    final log = <http.Request>[];
+    final api = _api((_) => http.Response(jsonEncode({'order_id': 'or_5'}), 200), log);
+    await api.editSell(orderId: 'or_5', qty: 5, kind: 'SL', slKind: 'TRAILING_GAP', trailGap: '12');
+    final body = jsonDecode(log.single.body) as Map<String, dynamic>;
+    expect(body, {'qty': 5, 'kind': 'SL', 'validity': 'GTC', 'sl_kind': 'TRAILING_GAP', 'trail_gap': '12'});
+    expect(body.containsKey('trigger_price'), isFalse);
+  });
+  test('a buy with a trailing bracket carries the gap inside the stop object', () async {
+    final log = <http.Request>[];
+    final api = _api((_) => http.Response(jsonEncode({'order_id': 'or_6', 'status': 'PENDING'}), 200), log);
+    await api.placeOrder(tradeId: 'tr_1', side: 'BUY', orderType: 'LIMIT', qty: 5,
+        limitPrice: '1400', stopKind: 'TRAILING_GAP', trailGap: '8');
+    final body = jsonDecode(log.single.body) as Map<String, dynamic>;
+    expect(body['stop'], {'kind': 'TRAILING_GAP', 'trail_gap': '8'});
+  });
   test('exit all posts to the exit-all route and passes the 409 reason through', () async {
     final log = <http.Request>[];
     final api = _api((_) => http.Response(jsonEncode({'detail': 'no usable order book for this instrument; nothing cancelled'}), 409), log);

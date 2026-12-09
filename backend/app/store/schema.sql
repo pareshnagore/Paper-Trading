@@ -60,8 +60,10 @@ CREATE TABLE IF NOT EXISTS orders (
     -- Trigger BUY: stored with trigger_price; no cash reserved until it activates (PENDING).
     trigger_price   TEXT,
     -- Stop-loss sell (SL): the trigger rule. NULL for every other order.
-    -- INTRADAY_HARD = instant (LTP), CANDLE15_CLOSE = 15-min candle close, DAILY_CLOSE = EOD close.
-    sl_kind         TEXT CHECK (sl_kind IN ('INTRADAY_HARD', 'CANDLE15_CLOSE', 'DAILY_CLOSE')),
+    -- INTRADAY_HARD = instant (LTP), CANDLE15_CLOSE = 15-min candle close, DAILY_CLOSE = EOD close,
+    -- TRAILING_GAP = high-water mark of the LTP minus trail_gap, moving up only.
+    sl_kind         TEXT CHECK (sl_kind IN ('INTRADAY_HARD', 'CANDLE15_CLOSE', 'DAILY_CLOSE',
+                                            'TRAILING_GAP')),
     -- Next-session child of a DAILY_CLOSE SL (the limit/market that replaces the SL).
     parent_order_id TEXT,
     -- DAILY_CLOSE SL: the trade date whose official close breached the stop.
@@ -73,22 +75,34 @@ CREATE TABLE IF NOT EXISTS orders (
     -- Stop-loss sell sized to the filled quantity: follows later fills of the same entry. Cleared
     -- when the user sets or edits the quantity, so a deliberate partial stop is never resized.
     qty_follows_fill INTEGER NOT NULL DEFAULT 0,
+    -- TRAILING_GAP: the gap in rupees per share, and the highest LTP seen since the stop was armed.
+    -- trigger_price holds high-water mark - trail_gap, so every screen and the fired path read it
+    -- like any other stop. Both are NULL for every other order.
+    trail_gap       TEXT,
+    hwm_price       TEXT,
     CHECK ((order_type = 'LIMIT') = (limit_price IS NOT NULL)),
     CHECK (trigger_price IS NULL OR (side = 'BUY' AND order_type = 'LIMIT' AND sl_kind IS NULL)
                                  OR (side = 'SELL' AND order_type = 'MARKET' AND sl_kind IS NOT NULL)),
-    CHECK (sl_kind IS NULL OR (side = 'SELL' AND order_type = 'MARKET' AND trigger_price IS NOT NULL))
+    CHECK (sl_kind IS NULL OR (side = 'SELL' AND order_type = 'MARKET' AND trigger_price IS NOT NULL)),
+    CHECK ((sl_kind = 'TRAILING_GAP') = (trail_gap IS NOT NULL))
 );
 
 -- Protection requested before the entry fills. Not an order: it becomes an SL order when the
 -- position opens (sized to the position then). One per trade. The one-active-SL-per-trade index
 -- lives in store._ensure_sl_index: it cannot be created here, because on an existing database
 -- this file runs before the column exists.
+-- A pending trailing stop carries a gap instead of a price: its trigger is the arming fill's
+-- price minus the gap, so a fill better than the limit can never place it above the market.
 CREATE TABLE IF NOT EXISTS pending_stops (
     trade_id        TEXT PRIMARY KEY REFERENCES trades(id),
-    sl_kind         TEXT NOT NULL CHECK (sl_kind IN ('INTRADAY_HARD', 'CANDLE15_CLOSE', 'DAILY_CLOSE')),
-    trigger_price   TEXT NOT NULL,
+    sl_kind         TEXT NOT NULL CHECK (sl_kind IN ('INTRADAY_HARD', 'CANDLE15_CLOSE',
+                                                     'DAILY_CLOSE', 'TRAILING_GAP')),
+    trigger_price   TEXT,
     planned_entry   TEXT,
-    created_at_ms   INTEGER NOT NULL
+    created_at_ms   INTEGER NOT NULL,
+    trail_gap       TEXT,
+    CHECK (sl_kind <> 'TRAILING_GAP' OR trail_gap IS NOT NULL),
+    CHECK (sl_kind = 'TRAILING_GAP' OR trigger_price IS NOT NULL)
 );
 
 -- Append-only simulated fills. One row per depth level consumed.

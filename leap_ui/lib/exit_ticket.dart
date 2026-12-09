@@ -38,14 +38,16 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
   List<Map<String, dynamic>> _activeSells = [];
 
   String _type = 'LIMIT'; // LIMIT | MARKET | SL
-  String _rule = 'INTRADAY_HARD'; // INTRADAY_HARD | CANDLE15_CLOSE | DAILY_CLOSE
+  String _rule = 'INTRADAY_HARD'; // INTRADAY_HARD | CANDLE15_CLOSE | DAILY_CLOSE | TRAILING_GAP
   String _validity = 'GTC';
   final _qty = TextEditingController();
   final _price = TextEditingController();
   final _trigger = TextEditingController();
+  final _gap = TextEditingController();
 
   bool get _editing => widget.editOrder != null;
   bool get _partlyFilled => _editing && (widget.editOrder!['filled_qty'] as int? ?? 0) > 0;
+  bool get _trailing => _rule == 'TRAILING_GAP';
 
   int _remaining(Map<String, dynamic> o) =>
       (o['qty'] as int? ?? 0) - (o['filled_qty'] as int? ?? 0);
@@ -68,6 +70,7 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
     _qty.dispose();
     _price.dispose();
     _trigger.dispose();
+    _gap.dispose();
     super.dispose();
   }
 
@@ -88,6 +91,7 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
         _qty.text = '${o['qty']}';
         _price.text = (o['limit_price'] as String?) ?? '';
         _trigger.text = (o['trigger_price'] as String?) ?? '';
+        _gap.text = (o['trail_gap'] as String?) ?? '';
       } else {
         _qty.text = '$_maxQty';
       }
@@ -121,8 +125,13 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
       if (p == null || p <= 0) return 'Enter a limit price above zero.';
     }
     if (_type == 'SL') {
-      final t = double.tryParse(_trigger.text.trim());
-      if (t == null || t <= 0) return 'Enter a trigger price above zero.';
+      if (_trailing) {
+        final g = double.tryParse(_gap.text.trim());
+        if (g == null || g <= 0) return 'Enter a trailing gap above zero.';
+      } else {
+        final t = double.tryParse(_trigger.text.trim());
+        if (t == null || t <= 0) return 'Enter a trigger price above zero.';
+      }
     }
     return null;
   }
@@ -147,13 +156,15 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
           validity: _type == 'SL' ? 'GTC' : _validity,
           limitPrice: _type == 'LIMIT' ? _price.text.trim() : null,
           slKind: _type == 'SL' ? _rule : null,
-          triggerPrice: _type == 'SL' ? _trigger.text.trim() : null,
+          triggerPrice: _type == 'SL' && !_trailing ? _trigger.text.trim() : null,
+          trailGap: _type == 'SL' && _trailing ? _gap.text.trim() : null,
         );
       } else if (_type == 'SL') {
         await widget.api.setStop(
           tradeId: widget.tradeId,
           kind: _rule,
-          stopPrice: _trigger.text.trim(),
+          stopPrice: _trailing ? null : _trigger.text.trim(),
+          trailGap: _trailing ? _gap.text.trim() : null,
           qty: qty,
         );
       } else {
@@ -241,7 +252,9 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
             TagChip(label: 'Free $free', color: Brand.buy),
             if (sl != null)
               TagChip(
-                label: 'Stop ${_ruleLabel(sl['sl_kind'] as String?)} @ ${sl['trigger_price']}',
+                label: sl['trail_gap'] != null
+                    ? 'Trail ${sl['trail_gap']} @ ${sl['trigger_price']}'
+                    : 'Stop ${_ruleLabel(sl['sl_kind'] as String?)} @ ${sl['trigger_price']}',
                 color: Brand.sell,
               ),
           ]),
@@ -309,8 +322,9 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(value: 'INTRADAY_HARD', label: Text('Instant')),
-                ButtonSegment(value: 'CANDLE15_CLOSE', label: Text('15-min close')),
-                ButtonSegment(value: 'DAILY_CLOSE', label: Text('EOD close')),
+                ButtonSegment(value: 'CANDLE15_CLOSE', label: Text('15-min')),
+                ButtonSegment(value: 'DAILY_CLOSE', label: Text('EOD')),
+                ButtonSegment(value: 'TRAILING_GAP', label: Text('Trail')),
               ],
               selected: {_rule},
               showSelectedIcon: false,
@@ -319,13 +333,33 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
             const SizedBox(height: 8),
             Text(_ruleHelp(_rule), style: tt.bodySmall),
             const SizedBox(height: 12),
-            Text('Trigger price (₹)', style: tt.labelLarge),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _trigger,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(hintText: 'Sell if the price falls to this'),
-            ),
+            if (_trailing) ...[
+              Text('Trail gap (₹ per share)', style: tt.labelLarge),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _gap,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    hintText: 'The stop follows the high, this far behind'),
+              ),
+              if (_editing && widget.editOrder!['trigger_price'] != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Live stop ${widget.editOrder!['trigger_price']} at a high of '
+                    '${widget.editOrder!['hwm_price'] ?? '—'}. A new gap moves that same stop.',
+                    style: tt.bodySmall,
+                  ),
+                ),
+            ] else ...[
+              Text('Trigger price (₹)', style: tt.labelLarge),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _trigger,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(hintText: 'Sell if the price falls to this'),
+              ),
+            ],
             if (sl != null && _type == 'SL' && !_editing)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -390,6 +424,7 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
         'INTRADAY_HARD' => 'Instant',
         'CANDLE15_CLOSE' => '15-min close',
         'DAILY_CLOSE' => 'EOD close',
+        'TRAILING_GAP' => 'Trailing',
         _ => '—',
       };
 
@@ -399,6 +434,9 @@ class _ExitTicketPageState extends State<ExitTicketPage> {
         'DAILY_CLOSE' =>
           'Checked on the official close. If the close is at or below the trigger, the next open places a '
               'limit 1% below the trigger, which becomes market after 15 minutes if unfilled.',
+        'TRAILING_GAP' =>
+          'The stop sits the gap below the highest price seen and follows it up, never down. Sells when '
+              'the price trades at or below that stop. The high carries to the next session.',
         _ => '',
       };
 }

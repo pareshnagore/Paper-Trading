@@ -47,6 +47,9 @@ class _OrderSheetState extends State<OrderSheet> {
       text: widget.editOrder?['trigger_price']?.toString() ?? '');
   final _stop = TextEditingController();
   final _thesis = TextEditingController();
+  /// A bracket stop on a new buy is a fixed price unless this is on, in which case the same field
+  /// holds the trailing gap in rupees: the stop then follows the high, that far behind.
+  bool _trailStop = false;
   /// The trade's protection as the backend reports it: an order, a pending stop, or null.
   /// Shown (and changeable) while editing an unfilled buy, so protection set before the fill is
   /// visible instead of hidden in the database.
@@ -151,22 +154,26 @@ class _OrderSheetState extends State<OrderSheet> {
 
   /// What the stop costs if it is hit: the number that should decide the quantity.
   ///
-  /// Shown only when a stop sits below the intended entry, so it never guesses. Charges are left
-  /// out on purpose: this is price risk. A stop is not a fill guarantee, hence "to stop".
+  /// A fixed stop risks (entry - stop) per share; a trailing stop risks the gap, because the stop
+  /// starts that far behind the entry by construction. Shown only when the figure is below the
+  /// intended entry, so it never guesses. Charges are left out on purpose: this is price risk.
+  /// A stop is not a fill guarantee, hence "to stop".
   Widget _riskLine(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final qty = int.tryParse(_qty.text.trim());
     final entry = _estPrice;
-    final stop = double.tryParse(_stop.text.trim());
+    final typed = double.tryParse(_stop.text.trim());
     final equity = _equity;
     if (_side != 'BUY' || _isEdit || qty == null || qty <= 0 || entry == null ||
-        stop == null || stop <= 0 || stop >= entry || equity == null || equity <= 0) {
+        typed == null || typed <= 0 || equity == null || equity <= 0) {
       return const SizedBox.shrink();
     }
-    final risk = qty * (entry - stop);
+    final perShare = _trailStop ? typed : entry - typed;
+    if (perShare <= 0) return const SizedBox.shrink();
+    final risk = qty * perShare;
     final pct = risk / equity;
     final rule = _riskPctPerTrade ?? 0.01;
-    final capQty = (equity * rule / (entry - stop)).floor();
+    final capQty = (equity * rule / perShare).floor();
     final after = ((_openRisk ?? 0) + risk) / equity;
     final overCap = qty > capQty;
     final overWarn = after > 0.05;
@@ -280,7 +287,8 @@ class _OrderSheetState extends State<OrderSheet> {
       _ok = true;
       _message = 'Trigger buy ${res['order_id']} waiting at ${res['trigger_price']}.';
     } else {
-      final stop = _side == 'BUY' && _stop.text.trim().isNotEmpty ? _stop.text.trim() : null;
+      final stop = _side == 'BUY' ? _stop.text.trim() : '';
+      final hasStop = stop.isNotEmpty;
       final res = await widget.api.placeOrder(
         tradeId: tradeId,
         side: _side,
@@ -288,7 +296,9 @@ class _OrderSheetState extends State<OrderSheet> {
         qty: qty,
         limitPrice: _type == 'LIMIT' ? _limit.text.trim() : null,
         validity: _validity,
-        stopPrice: stop,
+        stopKind: _trailStop ? 'TRAILING_GAP' : 'INTRADAY_HARD',
+        stopPrice: hasStop && !_trailStop ? stop : null,
+        trailGap: hasStop && _trailStop ? stop : null,
       );
       _ok = true;
       if (_type == 'MARKET') {
@@ -323,6 +333,7 @@ class _OrderSheetState extends State<OrderSheet> {
     ('INTRADAY_HARD', 'Instant (LTP)'),
     ('CANDLE15_CLOSE', '15-min candle close'),
     ('DAILY_CLOSE', 'EOD close'),
+    ('TRAILING_GAP', 'Trailing gap'),
   ];
 
   String _stopKindLabel(String? kind) {
@@ -346,7 +357,10 @@ class _OrderSheetState extends State<OrderSheet> {
       context: context,
       builder: (ctx) {
         var kind = (cur?['sl_kind'] as String?) ?? 'INTRADAY_HARD';
-        var price = cur?['trigger_price']?.toString() ?? '';
+        // A trailing stop is quoted by its gap, every other rule by its trigger price.
+        var price = kind == 'TRAILING_GAP'
+            ? (cur?['trail_gap']?.toString() ?? '')
+            : (cur?['trigger_price']?.toString() ?? '');
         String? error;
         return StatefulBuilder(builder: (ctx, setLocal) {
           return AlertDialog(
@@ -359,12 +373,17 @@ class _OrderSheetState extends State<OrderSheet> {
                   for (final k in _stopKinds)
                     DropdownMenuItem(value: k.$1, child: Text(k.$2)),
                 ],
-                onChanged: (v) => setLocal(() => kind = v ?? kind),
+                onChanged: (v) => setLocal(() {
+                  kind = v ?? kind;
+                  price = '';
+                }),
               ),
               TextFormField(
+                key: ValueKey(kind),
                 initialValue: price,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Stop price'),
+                decoration: InputDecoration(
+                    labelText: kind == 'TRAILING_GAP' ? 'Gap (₹)' : 'Stop price'),
                 onChanged: (v) => setLocal(() => price = v),
               ),
               if (error != null)
@@ -380,7 +399,9 @@ class _OrderSheetState extends State<OrderSheet> {
                 onPressed: () {
                   final p = price.trim();
                   if (p.isEmpty || (double.tryParse(p) ?? 0) <= 0) {
-                    setLocal(() => error = 'Enter a stop price above zero.');
+                    setLocal(() => error = kind == 'TRAILING_GAP'
+                        ? 'Enter a gap above zero.'
+                        : 'Enter a stop price above zero.');
                     return;
                   }
                   Navigator.of(ctx).pop((kind, p));
@@ -394,17 +415,19 @@ class _OrderSheetState extends State<OrderSheet> {
     );
     if (picked == null || !mounted) return;
     final (kind, price) = picked;
+    final trailing = kind == 'TRAILING_GAP';
     try {
       final res = await widget.api.setStop(
         tradeId: widget.editOrder!['trade_id'] as String,
         kind: kind,
-        stopPrice: price,
+        stopPrice: trailing ? null : price,
+        trailGap: trailing ? price : null,
         plannedEntry: _plannedEntryForStop,
       );
       setState(() {
         _tradeStop = res;
         _ok = true;
-        _message = 'Stop set at $price.';
+        _message = trailing ? 'Trailing stop: gap ₹$price.' : 'Stop set at $price.';
       });
     } on ApiException catch (e) {
       setState(() {
@@ -434,13 +457,23 @@ class _OrderSheetState extends State<OrderSheet> {
     final scheme = Theme.of(context).colorScheme;
     final s = _tradeStop;
     final price = s?['trigger_price']?.toString();
+    final gap = s?['trail_gap']?.toString();
+    final title = s == null
+        ? 'No stop set'
+        : gap != null
+            ? 'Trailing, gap ₹$gap${price == null ? '' : ' · stop ₹$price'}'
+            : '${_stopKindLabel(s['sl_kind'] as String?)} · ₹${price ?? '—'}';
     final detail = s == null
         ? 'Held as a pending stop until the buy fills, then a stop-loss sell.'
         : s['state'] == 'PENDING_ENTRY'
-            ? 'Arms when the buy fills.'
+            ? (gap != null
+                ? 'Arms when the buy fills, anchored to the fill price.'
+                : 'Arms when the buy fills.')
             : s['fired'] == true
                 ? 'Fired and selling.'
-                : 'Waiting for the price to reach it.';
+                : gap != null
+                    ? 'Follows the high, the gap behind. Never moves down.'
+                    : 'Waiting for the price to reach it.';
     return Card(
       margin: const EdgeInsets.only(top: 16),
       child: Padding(
@@ -456,7 +489,7 @@ class _OrderSheetState extends State<OrderSheet> {
             ),
           ]),
           Text(
-            s == null ? 'No stop set' : '${_stopKindLabel(s['sl_kind'] as String?)} · ₹${price ?? '—'}',
+            title,
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 2),
@@ -548,14 +581,28 @@ class _OrderSheetState extends State<OrderSheet> {
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(labelText: 'Limit price'),
               ),
-            if (isBuy && !_isEdit)
+            if (isBuy && !_isEdit) ...[
               TextField(
                 controller: _stop,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                    labelText: 'Stop price (optional, below entry)'),
+                decoration: InputDecoration(
+                    labelText: _trailStop
+                        ? 'Trail gap (optional, ₹ behind the high)'
+                        : 'Stop price (optional, below entry)'),
               ),
+              if (_stop.text.trim().isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => setState(() => _trailStop = !_trailStop),
+                    icon: Icon(_trailStop ? Icons.trending_up : Icons.trending_flat, size: 16),
+                    label: Text(_trailStop
+                        ? 'Trailing stop: follows the high. Tap for a fixed stop.'
+                        : 'Fixed stop. Tap for a trailing stop.'),
+                  ),
+                ),
+            ],
             if (!_isEdit)
               TextField(
                 controller: _thesis,

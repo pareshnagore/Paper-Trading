@@ -4,6 +4,47 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ---
 
+## Paper-trading session, 9 Dec 2026 (Chat 16: trailing stop loss, the last major item)
+
+**Asked for:** "I think only major development remaining is trailing stop loss. Shall we go with it now?"
+
+**Decided (owner, before any code):** the gap is in **rupees per share** (no percentage form); the high-water
+mark **carries across the session close** (a GTC trailing stop resumes the next morning at yesterday's high
+minus the gap); the **buy sheet may carry a trailing bracket**, but it must not be active before the buy fills;
+**build and test only — deploy when the owner says.** The buy-sheet question was settled with the arming rule:
+anchor to the first fill, not to the limit, so a better fill can never place the stop above the market.
+
+**Built:**
+- `TRAILING_GAP` is a fourth stop rule: trigger = highest LTP since armed − gap, checked on every quote like
+  Instant, up only. `trigger_price` keeps holding the live stop, so the fired path, the alerts, the thin-book
+  retry and every screen are unchanged. New columns `trail_gap`, `hwm_price`.
+- The high is stored on the order, so a restart and the session close do not reset the trail. No audit row per
+  trail move (a fast market would flood it); the fired `SL_TRIGGERED` row records the final high and gap.
+- Validation skips the "first stop below average cost" rule for a derived trigger, refuses without a live price
+  to anchor to, and refuses a gap at or above the anchor.
+- Edits: a new gap moves the same stop from the stored high, a quantity-only edit keeps the gap, a smaller gap
+  that would fire at once is refused, and switching rule clears the gap and the high.
+- Buy sheet: a trailing bracket is a `pending_stops` row with a gap and no trigger; `apply_snapshot` passes the
+  arming fill price, and the stop opens at `fill − gap`.
+- Migration `store._migrate_trailing_stops` rebuilds `orders` and `pending_stops` (widen the stop-kind CHECK,
+  add the columns) the safe way — create `_new`, copy, drop, rename the new table in — then recreates the
+  indexes and checks the foreign keys.
+- App: Trail chip on the sell sheet with a gap field, `Trail 10 @ 1440` on the stop chip, `Stop ₹… · Trail ₹…`
+  on the orders list, "Trailing gap" in the order sheet's protection dialog, and a fixed/trailing switch on the
+  buy sheet's stop field. The risk line reads a gap as the per-share risk.
+
+**Verified:** backend 427 pass (25 new in `tests/test_trailing_stop.py`), Flutter 24 pass, `flutter analyze`
+clean. The migration was also rehearsed on a copy of the real `data/paper.db` with
+`scripts/migrate_copy_check.py`: all 21 orders, 1 pending stop, 28 executions and 12 trades intact, both CHECKs
+widened, `foreign_key_check` empty, indexes rebuilt, and a trailing stop set and trailed on a live position.
+
+**Open:** nothing is deployed. The VM still runs `6d20374` with no trailing stop, so the app on the phone has
+no Trail chip; deploying is a backend restart (the migration runs on connect) plus an APK rebuild, at the
+owner's word. The 2027 holiday calendar and the per-window intraday probe from chat 15 are still open, and the
+live-market checklist (fills, stops, triggers) has still not been run on the phone.
+
+---
+
 ## Paper-trading session, 7-8 Dec 2026 (Chat 15: simplification pass, live-order truth, symbol search, risk line, 15:20 reminder)
 
 **Asked for:** "can we simplify codebase keeping whole functionality as is", then a run of fixes and two new

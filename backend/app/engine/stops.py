@@ -23,7 +23,8 @@ DAILY_LIMIT_BAND = Decimal("0.01")   # 1% below the stop for the next-session li
 INTRADAY = "INTRADAY_HARD"
 DAILY = "DAILY_CLOSE"
 CANDLE15 = "CANDLE15_CLOSE"
-KINDS = (INTRADAY, DAILY, CANDLE15)
+TRAILING = "TRAILING_GAP"
+KINDS = (INTRADAY, DAILY, CANDLE15, TRAILING)
 
 
 class StopError(ValueError):
@@ -35,6 +36,8 @@ def validate_stop(kind: str, stop_price: Decimal, avg_cost: Decimal | None,
     """A stop must be a positive price. The first stop on a position must sit below average cost.
 
     A later version may sit at or above cost (it locks a gain); moving a stop up is allowed.
+    A trailing stop is not validated here: its trigger is derived from the live price, so it can
+    legitimately sit above cost (see trailing_trigger).
     """
     if kind not in KINDS:
         raise StopError(f"unsupported stop kind {kind}")
@@ -42,6 +45,19 @@ def validate_stop(kind: str, stop_price: Decimal, avg_cost: Decimal | None,
         raise StopError("stop price must be positive")
     if initial and avg_cost is not None and stop_price >= avg_cost:
         raise StopError(f"initial long stop {stop_price} must be below average cost {avg_cost}")
+
+
+def trailing_trigger(high: Decimal, gap: Decimal) -> Decimal:
+    """Trigger of a trailing stop: the high-water mark minus the gap.
+
+    The gap is in rupees per share and must be smaller than the high, so the trigger is always
+    positive and always below the high. The stop only ever moves up (the caller keeps the high).
+    """
+    if gap <= D0:
+        raise StopError("a trailing stop needs a positive gap")
+    if gap >= high:
+        raise StopError(f"trailing gap {gap} must be smaller than the price {high}")
+    return high - gap
 
 
 def intraday_triggered(ltp: Decimal, stop_price: Decimal) -> bool:

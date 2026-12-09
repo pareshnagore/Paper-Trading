@@ -260,8 +260,10 @@ class TradeIn(BaseModel):
 
 
 class StopIn(BaseModel):
-    kind: Literal["INTRADAY_HARD", "DAILY_CLOSE", "CANDLE15_CLOSE"]
-    stop_price: str
+    kind: Literal["INTRADAY_HARD", "DAILY_CLOSE", "CANDLE15_CLOSE", "TRAILING_GAP"]
+    # TRAILING_GAP takes a gap instead of a price: the trigger is derived from the live price.
+    stop_price: str | None = None
+    trail_gap: str | None = None
     # Needed only when the trade has no open position yet (protection before the entry fills).
     # For a LIMIT buy it defaults to the limit price.
     planned_entry: str | None = None
@@ -599,14 +601,15 @@ def place(body: OrderIn) -> dict:
             raise HTTPException(422, "limit_price is required for a LIMIT order")
         if body.side is Side.SELL and body.stop is not None:
             raise HTTPException(422, "a stop-loss is placed with its own request (POST /trades/{id}/stops)")
-        stop_price = planned = None
+        stop_price = planned = gap = None
         if body.stop is not None:
             stop_price = _dec(body.stop.stop_price, "stop_price")
+            gap = _dec(body.stop.trail_gap, "trail_gap")
             planned = limit if body.order_type is OrderType.LIMIT else _dec(
                 body.stop.planned_entry, "planned_entry")
             try:
                 sell_legs.validate(c, body.trade_id, body.stop.kind, stop_price, planned,
-                                   last_price=_last_price(c, body.trade_id))
+                                   last_price=_last_price(c, body.trade_id), gap=gap)
             except sp.StopError as e:
                 raise HTTPException(422, str(e))
         try:
@@ -621,7 +624,13 @@ def place(body: OrderIn) -> dict:
             raise HTTPException(400, f"rejected by store: {e}")
         if body.stop is not None:
             try:
-                prot = sell_legs.set_stop(c, body.trade_id, body.stop.kind, stop_price, planned)
+                prot = sell_legs.set_stop(c, body.trade_id, body.stop.kind, stop_price, planned,
+                                          gap=gap,
+                                          # A trailing stop on a trade that already holds shares
+                                          # anchors to the live price; before the first fill it is
+                                          # anchored to the arming fill instead.
+                                          last_price=(_last_price(c, body.trade_id)
+                                                      if body.stop.kind == sp.TRAILING else None))
             except sp.StopError as e:
                 st.cancel_order(c, oid)  # never leave an unprotected entry behind
                 raise HTTPException(422, f"order cancelled, stop rejected: {e}")
@@ -677,14 +686,16 @@ def exit_all_now(trade_id: str) -> dict:
 
 class OrderEditIn(BaseModel):
     """Edit an unfilled order. Buys: qty, limit, validity (as before).
-    Sells: qty, kind (LIMIT, MARKET or SL), limit (LIMIT), sl_kind and trigger (SL), validity.
+    Sells: qty, kind (LIMIT, MARKET or SL), limit (LIMIT), sl_kind and trigger (SL), gap
+    (SL with TRAILING_GAP, which needs no trigger), validity.
     Portfolio, trade, side and filled quantity cannot be changed."""
     qty: int = Field(gt=0)
     limit_price: str | None = None
     validity: str = "GTC"
     kind: Literal["LIMIT", "MARKET", "SL", "TRIGGER"] | None = None
-    sl_kind: Literal["INTRADAY_HARD", "CANDLE15_CLOSE", "DAILY_CLOSE"] | None = None
+    sl_kind: Literal["INTRADAY_HARD", "CANDLE15_CLOSE", "DAILY_CLOSE", "TRAILING_GAP"] | None = None
     trigger_price: str | None = None
+    trail_gap: str | None = None
 
 
 @app.patch("/orders/{order_id}")
@@ -704,6 +715,7 @@ def edit_order(order_id: str, body: OrderEditIn) -> dict:
                     c, order_id, body.qty, kind=body.kind, validity=body.validity,
                     limit=_dec(body.limit_price, "limit_price"), sl_kind=body.sl_kind,
                     trigger=_dec(body.trigger_price, "trigger_price"),
+                    gap=_dec(body.trail_gap, "trail_gap"),
                     last_price=_last_price(c, trade_id))
             except KeyError:
                 raise HTTPException(404, "unknown order")
@@ -753,7 +765,8 @@ def set_trade_stop(trade_id: str, body: StopIn) -> dict:
         planned = _dec(body.planned_entry, "planned_entry")
         try:
             return sell_legs.set_stop(c, trade_id, body.kind, stop_price, planned, qty=body.qty,
-                                      last_price=_last_price(c, trade_id))
+                                      last_price=_last_price(c, trade_id),
+                                      gap=_dec(body.trail_gap, "trail_gap"))
         except sp.StopError as e:
             raise HTTPException(422, str(e))
 
@@ -1093,6 +1106,7 @@ def list_orders(portfolio_id: str | None = None, trade_id: str | None = None) ->
         cols = ("SELECT o.id, o.trade_id, o.side, o.order_type, o.qty, o.limit_price, "
                 "o.validity, o.status, o.filled_qty, o.reason, o.created_at_ms, o.trigger_price, "
                 "o.sl_kind, o.parent_order_id, o.breached_on, o.eod_pending_date, o.triggered_at_ms, "
+                "o.trail_gap, o.hwm_price, "
                 "(SELECT MAX(e.created_at_ms) FROM executions e WHERE e.order_id = o.id) AS filled_at_ms, "
                 "COALESCE(i.symbol, t.instrument_key) AS symbol, p.name AS portfolio "
                 "FROM orders o JOIN trades t ON t.id = o.trade_id "

@@ -1,9 +1,14 @@
 # Paper-trading app ("Sulfur"): status
 
-Updated 6 Dec 2026, 06:10 IST. Source of truth for the project. Older notes are in
+Updated 9 Dec 2026, 01:45 IST. Source of truth for the project. Older notes are in
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
+- **Pending deploy:** the trailing stop (`TRAILING_GAP`, built and tested on the PC 9 Dec, `c2f…` commit)
+  is **not on the VM**. Deploying it is a backend restart: the migration on connect rebuilds `orders` and
+  `pending_stops` to widen the stop-kind CHECK and add the trailing columns. Run
+  `scripts/migrate_copy_check.py <copy of the live paper.db>` first; the APK needs rebuilding only for the
+  new Trail chip.
 - **Live backend is the VM** (`vmi`, e2-micro): systemd unit `leap` (enabled, Restart=always), bound to
   `100.80.104.20:8000` (Tailscale only). Unit: /etc/systemd/system/leap.service. Committed code `a5c6846` (2 Dec). Since 4 Dec 14:27 the VM also runs the avg-fill backend change,
   copied from the PC working tree (not committed yet; see Done).
@@ -32,10 +37,9 @@ STATUS.bak-*.md files; do not work from them.
 - **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
 - **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
   by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
-- Tests: backend 388 pass on the PC (6 Dec; 19 charge cases and 12 push cases on top of the 27
-  alert/protection/Volume cases). Flutter 21 pass. On the VM only the 7 avg-fill tests were run (4 Dec); the
-  full VM suite is not re-run, per the owner.
-- Flutter: 21 pass; `flutter analyze` clean (6 Dec).
+- Tests: backend 427 pass on the PC (9 Dec; 25 trailing-stop cases on top of the 402 of 8 Dec). Flutter 24
+  pass, `flutter analyze` clean. On the VM only the 7 avg-fill tests were run (4 Dec); the full VM suite is
+  not re-run, per the owner.
 - App name is "Sulfur". Package id `in.paresh.leap_ui` stays (installs update in place; a change would
   reset the stored token).
 - Build Flutter from PowerShell, not bash (see Build notes).
@@ -43,6 +47,49 @@ STATUS.bak-*.md files; do not work from them.
   Log: data\backend_api.log. Run tests from `backend/`.
 
 ## Done (built and verified)
+
+### Trailing stop (TRAILING_GAP) (9 Dec 2026, built and tested on the PC; not deployed)
+
+Owner's call: the gap is quoted in **rupees per share** (not a percentage), the high-water mark **carries
+across the session close**, and the buy sheet may carry a trailing bracket.
+
+- **Rule:** the owner gives a gap, not a trigger. Trigger = highest LTP since armed − gap, checked on every
+  quote like Instant, and it moves **up only**. `orders.trigger_price` keeps holding the live stop, so the
+  fired path, the alerts, the thin-book retry and every screen read it like any other stop-loss. Two new
+  columns carry the state: `trail_gap` and `hwm_price`.
+- **The high is stored on the order**, so a restart does not reset the trail, and a GTC trailing stop resumes
+  the next morning at yesterday's high minus the gap. Trail moves are not audited one by one (a fast market
+  would write thousands of rows); the order row holds the live values and the fired `SL_TRIGGERED` audit row
+  records the final high and gap.
+- **No new exit path:** a fired trailing stop becomes the same WAITING_TRIGGER → PENDING market sell that walks
+  the bid book and retries on a thin book. No new alert, no new push.
+- **Validation:** gap positive and smaller than the anchor; a trailing stop on a position needs a live price to
+  anchor to (refused otherwise, fail closed). The "first stop must sit below average cost" rule is **skipped**:
+  a derived trigger can legitimately sit above cost and lock a gain, and it can never sit above the market by
+  construction.
+- **Editing:** a new gap re-derives the stop from the stored high (not from today's price), quantity-only edits
+  keep the gap, a smaller gap that would put the stop at or above the last price is refused, and switching to
+  another rule clears the gap and the high. Instant → trailing anchors at the live price.
+- **Buy sheet bracket:** a trailing gap can be attached to a limit buy. It is stored in `pending_stops` with a
+  gap and **no trigger**, and arms on the first fill as `fill price − gap`. Anchoring to the fill (not to the
+  limit) means a fill far below the limit cannot create a stop above the market; the fill price arrives through
+  `sell_legs.convert_pending_stop(conn, trade_id, arm_price)` from `store.apply_snapshot`.
+- **Migration** (`store._migrate_trailing_stops`): a CHECK cannot be altered, so `orders` and `pending_stops`
+  are rebuilt the safe way (create `_new`, copy the shared columns, drop, rename the new table into place —
+  never renaming the live table, which would rewrite the child foreign keys). New columns arrive in the same
+  transaction; `idx_orders_trade` / `idx_orders_status` are recreated and `_ensure_sl_index` rebuilds the
+  one-active-stop index; `PRAGMA foreign_key_check` runs after. Idempotent.
+- **UI:** fourth chip **Trail** on the sell sheet (segments shortened to Instant / 15-min / EOD / Trail); the
+  trigger field becomes **Trail gap (₹ per share)**. The stop chip reads `Trail 10 @ 1440`, the orders list
+  reads `Stop ₹1440 · Trail ₹10`, and the protection card in the order sheet offers "Trailing gap" in its rule
+  dropdown. The buy sheet's stop field gets a one-tap "Fixed stop / Trailing stop" switch once a value is typed,
+  and the risk line reads a gap as the per-share risk.
+- Tests: backend **427 pass** (25 new in `tests/test_trailing_stop.py`: placement, gap rules, trail up-only,
+  fire and fill, restart, closed-position no-op, every edit path, pending arming, and the migration on a legacy
+  database). Flutter 24 pass, `flutter analyze` clean (3 new client tests assert the request bodies).
+- Migration rehearsed on a copy of the real `data/paper.db` (`scripts/migrate_copy_check.py`): 21 orders,
+  1 pending stop, 28 executions and 12 trades intact, both CHECKs widened, `foreign_key_check` empty, indexes
+  rebuilt, and a trailing stop set and trailed on a real open position.
 
 ### Simplification pass, and the 7-8 Dec fixes (8 Dec 2026, deployed)
 
