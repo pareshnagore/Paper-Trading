@@ -4,7 +4,7 @@ Updated 9 Dec 2026, 01:45 IST. Source of truth for the project. Older notes are 
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
-- **Pending deploy:** the trailing stop (`TRAILING_GAP`, built and tested on the PC 9 Dec, `c2f…` commit)
+- **Pending deploy:** the trailing stop (`TRAILING_GAP`, built and tested on the PC 9 Dec, commit `c8b8f37`)
   is **not on the VM**. Deploying it is a backend restart: the migration on connect rebuilds `orders` and
   `pending_stops` to widen the stop-kind CHECK and add the trailing columns. Run
   `scripts/migrate_copy_check.py <copy of the live paper.db>` first; the APK needs rebuilding only for the
