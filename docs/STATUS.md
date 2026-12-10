@@ -86,9 +86,18 @@ across the session close**, and the buy sheet may carry a trailing bracket.
   reads `Stop ₹1440 · Trail ₹10`, and the protection card in the order sheet offers "Trailing gap" in its rule
   dropdown. The buy sheet's stop field gets a one-tap "Fixed stop / Trailing stop" switch once a value is typed,
   and the risk line reads a gap as the per-share risk.
-- Tests: backend **427 pass** (25 new in `tests/test_trailing_stop.py`: placement, gap rules, trail up-only,
-  fire and fill, restart, closed-position no-op, every edit path, pending arming, and the migration on a legacy
-  database). Flutter 24 pass, `flutter analyze` clean (3 new client tests assert the request bodies).
+- Tests: backend **430 pass** (25 new in `tests/test_trailing_stop.py`: placement, gap rules, trail up-only,
+  fire and fill, restart, closed-position no-op, every edit path, pending arming, the migration on a legacy
+  database, and the risk readout with a stop that has no price yet). Flutter 24 pass, `flutter analyze` clean
+  (3 new client tests assert the request bodies).
+- **10 Dec, fixed and deployed 22:36 IST — the readout crashed the whole portfolio screen.** A pending
+  trailing stop has no trigger price until the arming fill (by design), and `risk._current_stop` still did
+  `Decimal(cur["trigger_price"])`, so `/portfolios/{id}/readout` and `/summary` answered 500 for every
+  portfolio containing any trade — the app showed no cards and no positions. An unfilled NYKAA buy carrying a
+  trailing bracket was the trigger. A stop with no price is now reported as one: `TradeRisk.stop` and
+  `planned_risk` stay None and it adds no open risk. `risk.py` only, backup `risk.py.pre-pending-trail-20261210`;
+  all four portfolios answer 200 afterwards. Lesson recorded: a nullable column added for a new rule must be
+  audited at every read site, and a text-to-Decimal conversion is the usual crash point.
 - Migration rehearsed on a copy of the real `data/paper.db` (`scripts/migrate_copy_check.py`): 21 orders,
   1 pending stop, 28 executions and 12 trades intact, both CHECKs widened, `foreign_key_check` empty, indexes
   rebuilt, and a trailing stop set and trailed on a real open position.

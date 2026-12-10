@@ -47,6 +47,13 @@ leap`. Live database backup: `data/backup/paper-before-trailing-20261209-0715.db
 fields, alerts empty, feed runner up, the 15:20 reminder re-armed for today, and the phone reaching the API
 within seconds of install.
 
+**Fixed 10 Dec (deployed 22:36 IST): the portfolio screen went blank.** A pending trailing stop carries no
+trigger price until its fill, and `risk._current_stop` still converted that column to `Decimal` — so
+`/portfolios/{id}/readout` and `/summary` answered 500 for every portfolio holding any trade, and the app showed
+no cards and no positions. An unfilled NYKAA buy carrying a trailing bracket (gap 22) was the trigger. The
+readout now reports a stop with no price as exactly that (`stop` and `planned_risk` None, no open risk added);
+three tests pin it, backend 430 pass, only `risk.py` changed on the VM.
+
 **Open:** the live database has no open positions, so nothing was trailed for real yet — the first live trailing
 stop is the owner's to place, and the live-market checklist (a fill, a stop firing, a trigger) is still unrun.
 The 2027 holiday calendar and the per-window intraday probe at 15:25 remain open from chat 15.
