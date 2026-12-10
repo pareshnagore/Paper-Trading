@@ -233,11 +233,28 @@ class _TradeLogPageState extends State<TradeLogPage> {
   static bool _isOpen(Map<String, dynamic> t) =>
       (t['open_qty'] as int? ?? 0) > 0 || t['has_live_order'] == true;
 
-  List<Map<String, dynamic>> get _shown => _trades.where((t) {
-        if (_filter == 'Open') return _isOpen(t);
-        if (_filter == 'Closed') return t['status'] == 'CLOSED';
-        return true;
-      }).toList();
+  /// The date a row is ordered by: its exit once closed, otherwise its entry. Inside one tab the
+  /// two meanings never mix (an open trade has no exit), and in All it puts a trade where it last
+  /// happened: the exit if there is one, else the entry.
+  static int? _sortMs(Map<String, dynamic> t) =>
+      (t['closed_at_ms'] as int?) ?? (t['opened_at_ms'] as int?);
+
+  List<Map<String, dynamic>> get _shown {
+    final out = _trades.where((t) {
+      if (_filter == 'Open') return _isOpen(t);
+      if (_filter == 'Closed') return t['status'] == 'CLOSED';
+      return true;
+    }).toList();
+    // Newest first, undated rows last. The API order is by creation; sorting here keeps one rule
+    // for all three tabs instead of asking the API for three orders.
+    out.sort((a, b) {
+      final ka = _sortMs(a), kb = _sortMs(b);
+      if (ka == null) return kb == null ? 0 : 1;
+      if (kb == null) return -1;
+      return kb.compareTo(ka);
+    });
+    return out;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -297,7 +314,7 @@ class _TradeLogPageState extends State<TradeLogPage> {
                     child: ListTile(
                       title: Text(_symbol(t)),
                       subtitle: Text(_line(t)),
-                      isThreeLine: t['status'] == 'CLOSED',
+                      isThreeLine: true,
                       trailing:
                           t['status'] == 'CLOSED' ? Text(signedInr(t['realised_net'])) : null,
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(
@@ -318,16 +335,19 @@ class _TradeLogPageState extends State<TradeLogPage> {
   }
 
   static String _line(Map<String, dynamic> t) {
+    final opened = t['opened_at_ms'] as int?;
+    final closed = t['closed_at_ms'] as int?;
+    final entry = opened == null ? 'entry date unknown' : 'entered ${fmtDate(opened)}';
+    final exit = closed == null ? '' : '  ·  exited ${fmtDate(closed)}';
     if (t['status'] != 'CLOSED' && !_isOpen(t)) {
-      return 'no live order: nothing filled, nothing working\n'
-          '${t['thesis'] ?? 'no thesis recorded'}';
+      return 'no live order: nothing filled, nothing working\n$entry';
     }
     if (t['status'] != 'CLOSED') {
-      return 'open ${t['open_qty']}  avg ${price(t['avg_cost'])}\n'
+      return 'open ${t['open_qty']}  avg ${price(t['avg_cost'])}  ·  $entry\n'
           '${t['thesis'] ?? 'no thesis recorded'}';
     }
     return 'gross ${signedInr(t['realised_gross'])}   charges ${inr(t['charges'])}\n'
-        '${t['exit_how'] == 'STOP' ? 'stop hit' : 'manual exit'}';
+        '${t['exit_how'] == 'STOP' ? 'stop hit' : 'manual exit'}$exit';
   }
 }
 

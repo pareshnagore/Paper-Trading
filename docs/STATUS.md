@@ -50,6 +50,24 @@ STATUS.bak-*.md files; do not work from them.
 
 ## Done (built and verified)
 
+### 10 Dec 2026: four screen fixes (deployed 22:58 IST, APK 23:00)
+
+- **Order sheet: the order's share of the portfolio** is measured against **total funds (equity: cash plus the
+  marked value of open positions)**, not against free cash. Measured against free cash one order read as a huge
+  "used" slice of a half-empty purse. The line now reads `Free in <portfolio>: ₹X · Y% of ₹Z total`, the same
+  base the 1%/5% risk rules use.
+- **Alerts name the symbol**, not the trade id, in every one of the six lists: `GET /alerts` attaches `symbol`
+  to each row (two lookups for all lists, never one per row), and the app falls back to the instrument key if a
+  row ever arrives without one.
+- **Trade log carries dates and sorts newest first**: an open row shows `entered <dd MMM yyyy>`, a closed row
+  `exited <dd MMM yyyy>`. All three tabs sort descending on the exit date when there is one and the entry date
+  when there is not, so All mixes the two meanings the way the owner asked (undated, never-filled ideas last).
+- **The watchlist tab survives leaving the screen.** The shell rebuilds the page on every tab change, so the
+  selected list is remembered in a process-level variable (`kLastWatchIndex`): coming back reopens the same
+  list, and a cold start still begins at the first one.
+- Tests: backend 431 pass (symbol on every alert row), Flutter 24 pass, `flutter analyze` clean.
+  `api.py` deployed alone (backup `api.py.pre-alert-symbols-20261210`); APK rebuilt and installed 23:00.
+
 ### Trailing stop (TRAILING_GAP) (9 Dec 2026, deployed 07:15 IST)
 
 Owner's call: the gap is quoted in **rupees per share** (not a percentage), the high-water mark **carries

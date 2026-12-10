@@ -130,21 +130,23 @@ class _OrderSheetState extends State<OrderSheet> {
     }
     final need = qty * price;
     final free = _freeCash;
-    final ratio = (free == null || free <= 0) ? null : need / free;
+    // The order's share is measured against the portfolio's total funds (equity: cash plus the
+    // marked value of open positions) — the same base the 1%/5% risk rules use. Measured against
+    // free cash it read far too high: one order looked like 40% "used" of a half-empty purse.
+    final equity = _equity;
+    final ratio = (equity == null || equity <= 0) ? null : need / equity;
     final short = free != null && need > free;
     final color = short ? scheme.error : scheme.onSurfaceVariant;
+    final parts = <String>[
+      free == null ? 'Free cash unavailable' : 'Free in $_portfolio: ${inr(free)}',
+      if (ratio != null) '${(ratio * 100).toStringAsFixed(1)}% of ${inr(equity)} total',
+    ];
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Funds needed ≈ ${inr(need)}',
             style: TextStyle(fontWeight: FontWeight.w700, color: color)),
-        Text(
-          free == null
-              ? 'Free cash unavailable'
-              : 'Available in $_portfolio: ${inr(free)}'
-                  '${ratio == null ? '' : ' · ${(ratio * 100).toStringAsFixed(1)}% used'}',
-          style: TextStyle(fontSize: 12, color: color),
-        ),
+        Text(parts.join(' · '), style: TextStyle(fontSize: 12, color: color)),
         if (short)
           Text('Not enough free cash for this order.',
               style: TextStyle(fontSize: 12, color: scheme.error)),

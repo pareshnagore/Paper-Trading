@@ -861,6 +861,28 @@ def alerts() -> dict:
                 _match_failures.pop(oid, None)
             failures = sorted((dict(v) for v in _match_failures.values()),
                               key=lambda x: -x["last_ms"])
+        # Every row carries a symbol: a trade id means nothing to the person reading the app.
+        # Two lookups for all the lists together, never one per row.
+        lists = (no_book, pending, unfilled, unprotected, failures, expired)
+        tids = {r["trade_id"] for lst in lists for r in lst if r.get("trade_id")}
+        by_trade: dict[str, str] = {}
+        if tids:
+            marks = ",".join("?" * len(tids))
+            by_trade = {tid: sym for tid, sym in c.execute(
+                f"SELECT t.id, COALESCE(i.symbol, t.instrument_key) FROM trades t "
+                f"LEFT JOIN instruments i ON i.instrument_key = t.instrument_key "
+                f"WHERE t.id IN ({marks})", list(tids))}
+        keys = {r["instrument_key"] for r in failures if r.get("instrument_key")}
+        by_key: dict[str, str] = {}
+        if keys:
+            marks = ",".join("?" * len(keys))
+            by_key = {k: sym for k, sym in c.execute(
+                f"SELECT instrument_key, symbol FROM instruments WHERE instrument_key IN ({marks})",
+                list(keys))}
+        for lst in lists:
+            for r in lst:
+                r["symbol"] = (by_trade.get(r.get("trade_id"))
+                               or by_key.get(r.get("instrument_key")))
         return {"no_book_exits": no_book, "pending_eod_confirmation": pending,
                 "unfilled_remainders": unfilled, "unprotected_positions": unprotected,
                 "matcher_failures": failures, "expired_exits": expired}

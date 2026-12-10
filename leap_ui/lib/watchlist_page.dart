@@ -10,6 +10,12 @@ import 'theme.dart';
 /// Watchlist names are fixed for v1. They must match the backend's WATCHLIST_NAMES.
 const kWatchNames = ['Momentum', 'Value', 'Swing', 'Volume'];
 
+/// The watchlist the owner was last looking at, kept for the life of the app process.
+///
+/// Leaving the screen and coming back restores it; closing the app starts again at the first
+/// list. Deliberately in memory only: no stored preference, so a cold start is always predictable.
+int kLastWatchIndex = 0;
+
 /// Auto-refresh interval for prices while the watchlist is on screen. Upstox LTP is pulled, so
 /// 5 s keeps the phone's load and the API calls modest.
 const kQuoteRefresh = Duration(seconds: 5);
@@ -25,7 +31,9 @@ class WatchlistPage extends StatefulWidget {
 }
 
 class _WatchlistPageState extends State<WatchlistPage> with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: kWatchNames.length, vsync: this);
+  late final TabController _tabs = TabController(
+      length: kWatchNames.length, vsync: this,
+      initialIndex: kLastWatchIndex.clamp(0, kWatchNames.length - 1));
   final Map<String, List<Map<String, dynamic>>> _quotes = {};
   final Map<String, String?> _errors = {};
   DateTime? _asOf;
@@ -36,6 +44,7 @@ class _WatchlistPageState extends State<WatchlistPage> with SingleTickerProvider
   void initState() {
     super.initState();
     _tabs.addListener(() {
+      kLastWatchIndex = _tabs.index;          // remembered across screens, not across a restart
       if (!_tabs.indexIsChanging) _refresh();
     });
     _refresh();

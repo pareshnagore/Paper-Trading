@@ -87,10 +87,17 @@ String statusLabel(String s) => switch (s) {
       _ => s.replaceAll('_', ' ').toLowerCase(),
     };
 
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 /// dd MMM, HH:mm in local time, without the intl package.
 String fmtDateTime(int ms) {
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   final d = DateTime.fromMillisecondsSinceEpoch(ms);
   String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(d.day)} ${months[d.month - 1]}, ${two(d.hour)}:${two(d.minute)}';
+  return '${two(d.day)} ${_months[d.month - 1]}, ${two(d.hour)}:${two(d.minute)}';
+}
+
+/// dd MMM yyyy in local time: a trade spans days, so the year is carried.
+String fmtDate(int ms) {
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  return '${d.day.toString().padLeft(2, '0')} ${_months[d.month - 1]} ${d.year}';
 }

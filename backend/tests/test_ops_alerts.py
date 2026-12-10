@@ -154,6 +154,16 @@ def test_expired_day_sell_is_an_alert_until_protected(client):
     assert client.get("/alerts").json()["expired_exits"] == []
 
 
+def test_every_alert_row_carries_the_symbol(client):
+    """The app shows symbols; a trade id is unreadable there."""
+    tid = _trade(client)
+    _open_position(client, tid, qty=5)          # held shares, no stop: an unprotected position
+    body = client.get("/alerts").json()
+    row = [a for a in body["unprotected_positions"] if a["trade_id"] == tid][0]
+    assert row["symbol"] == "RELIANCE"
+    assert row["open_qty"] == 5
+
+
 def test_next_session_exit_expiry_is_labelled(client):
     tid = _trade(client)
     _open_position(client, tid, qty=5)

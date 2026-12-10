@@ -4,6 +4,35 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ---
 
+## Paper-trading session, 10 Dec 2026 (Chat 17: the portfolio screen 500, and four screen fixes)
+
+**Asked for:** the app showed no portfolio and no positions; then four enhancements from the owner.
+
+**Broke and fixed (22:36 IST):** a pending trailing stop carries no trigger price until its fill, and
+`risk._current_stop` still converted that column with `Decimal`, so `/portfolios/{id}/readout` and `/summary`
+answered 500 for every portfolio holding any trade. An unfilled NYKAA buy carrying a trailing bracket (gap 22)
+was the trigger. A stop with no price is now reported as one (`stop` and `planned_risk` None, no open risk
+added); three tests pin it; backend 430 pass; only `risk.py` changed.
+
+**Built (deployed 22:58, APK 23:00):**
+- Order sheet: the order's share is now of **total funds (equity)**, not free cash — `Free in <portfolio>: ₹X ·
+  Y% of ₹Z total`, the same base as the 1%/5% risk rules.
+- Alerts show the **symbol** in every list instead of a trade id. `GET /alerts` attaches `symbol` to each row
+  (two batched lookups for all six lists); the app falls back to the instrument key if one is ever missing.
+- Trade log shows dates and sorts newest first: open rows `entered <date>`, closed rows `exited <date>`;
+  All/Open/Closed sort descending on exit date when present, else entry date (undated ideas last).
+- The watchlist tab is remembered for the life of the app process (`kLastWatchIndex`), so leaving the screen and
+  coming back reopens the same list while a cold start still starts at the first one.
+
+**Verified:** backend 431 pass, Flutter 24 pass, `flutter analyze` clean; alerts live rows now read
+SAMMAANCAP/HIMATSEIDE/TRIDENT; the phone's requests after install are all 200.
+
+**Open:** the live-market checklist (a fill, a stop firing, a trigger) is still unrun — his Volume positions are
+open with no stops, and the alerts screen now shows exactly that. The 2027 holiday calendar and the 15:25
+intraday probe remain open from chat 15.
+
+---
+
 ## Paper-trading session, 9 Dec 2026 (Chat 16: trailing stop loss, the last major item)
 
 **Asked for:** "I think only major development remaining is trailing stop loss. Shall we go with it now?"
