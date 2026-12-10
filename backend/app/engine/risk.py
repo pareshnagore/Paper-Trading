@@ -46,10 +46,18 @@ def size_position(equity: Decimal, entry: Decimal, stop: Decimal, free_cash: Dec
     return max(qty, 0)
 
 
-def _current_stop(conn, trade_id: str) -> tuple[str, Decimal] | None:
-    """The trade's protection: the active stop-loss sell, or the pending stop before the fill."""
+def _current_stop(conn, trade_id: str) -> tuple[str, Decimal | None] | None:
+    """The trade's protection: the active stop-loss sell, or the pending stop before the fill.
+
+    The trigger can be None: a trailing stop requested before the entry fills has no price until
+    the arming fill supplies one (see sell_legs.validate). Every caller must read that as "a stop
+    exists but its risk is not a price yet", never as a number.
+    """
     cur = sell_legs.current_stop(conn, trade_id)
-    return None if cur is None else (cur["sl_kind"], Decimal(cur["trigger_price"]))
+    if cur is None:
+        return None
+    trig = cur["trigger_price"]
+    return (cur["sl_kind"], None if trig is None else Decimal(trig))
 
 
 def trade_risk(conn, trade_id: str) -> TradeRisk:

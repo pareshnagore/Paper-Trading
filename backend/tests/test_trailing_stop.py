@@ -382,6 +382,46 @@ def test_migration_is_idempotent(legacy_db):
         c.close()
 
 
+# ---------- the risk readout must survive a stop that has no price yet ----------
+
+def test_trade_risk_with_a_pending_trailing_stop_has_no_planned_risk(conn):
+    """A trailing stop requested before the fill has no trigger: the readout must not do arithmetic."""
+    from app.engine import risk
+    tid = _trade(conn)
+    sl.set_stop(conn, tid, sp.TRAILING, gap=D("5"))
+    r = risk.trade_risk(conn, tid)
+    assert r.stop is None and r.planned_risk is None
+
+
+def test_trade_risk_still_reads_a_pending_instant_stop(conn):
+    from app.engine import risk
+    tid = _trade(conn)
+    sl.set_stop(conn, tid, sp.INTRADAY, D("1300"), planned_entry=D("1400"))
+    assert risk.trade_risk(conn, tid).stop == D("1300")
+
+
+def test_portfolio_readout_and_summary_survive_a_pending_trailing_stop(client):
+    """The 500 of 10 Dec: a pending trailing stop crashed both portfolio endpoints.
+
+    The crash was in the readout's per-trade loop, before the position check, so a trade whose buy
+    had not filled yet was enough to take the whole portfolio down.
+    """
+    tid = _api_trade(client)
+    r = client.post("/orders", json={"trade_id": tid, "side": "BUY", "order_type": "LIMIT",
+                                     "qty": 5, "limit_price": "1400", "validity": "GTC",
+                                     "stop": {"kind": "TRAILING_GAP", "trail_gap": "8"}})
+    assert r.status_code == 200, r.text
+    portfolio = client.get("/portfolios").json()[0]["id"]
+    readout = client.get(f"/portfolios/{portfolio}/readout")
+    assert readout.status_code == 200, readout.text
+    body = readout.json()
+    # Nothing filled yet, so no position is listed and nothing claims a stop price.
+    assert body["positions"] == []
+    assert body["equity"] == body["cash"]
+    summary = client.get(f"/portfolios/{portfolio}/summary")
+    assert summary.status_code == 200, summary.text
+
+
 # ---------- API ----------
 
 def _mark(price):
