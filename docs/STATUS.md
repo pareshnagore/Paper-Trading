@@ -67,8 +67,9 @@ STATUS.bak-*.md files; do not work from them.
 - **Symbol search covers the BE (trade-for-trade) series too**: HFCL sat in BE, so an EQ-only master made it
   invisible in the add box although the master had it all along. Search now reads EQ + BE (2,959 symbols, 195
   trade-for-trade), each BE hit is tagged `T2T` in the results, and add-by-typing resolves through the same
-  master so the key comes from the ISIN. The paper rules are **not** T2T-aware yet: an intraday stop on such a
-  stock would exit the same day, which the exchange does not allow (delivery only) — left to the owner to decide.
+  master so the key comes from the ISIN. **Decided (owner, 10 Dec): tag only** — the paper rules stay
+  series-blind, so an intraday stop on a T2T stock may exit the same day; the exchange would allow delivery
+  only. The tag is the warning, and nothing in the engine pretends otherwise.
 - Tests: backend 431 pass (symbol on every alert row), Flutter 24 pass, `flutter analyze` clean.
   `api.py` deployed alone (backup `api.py.pre-alert-symbols-20261210`); APK rebuilt and installed 23:00.
 

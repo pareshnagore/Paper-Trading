@@ -31,8 +31,9 @@ SAMMAANCAP/HIMATSEIDE/TRIDENT; the phone's requests after install are all 200.
 **HFCL (23:15):** the symbol master *has* it — `NSE_EQ|INE548A01028`, HFCL LIMITED, series **BE**
 (trade-for-trade); the search kept only `instrument_type == "EQ"`, so it was dropped. Fixed: the master now
 takes EQ + BE (2,959 symbols, 195 T2T), search results carry `t2t: true` and the add box tags them `T2T`;
-deployed and on the phone. Open question put to the owner: should the paper rules be made T2T-aware (a stop
-would have to exit next session, since the exchange allows delivery only), or is the tag enough?
+deployed and on the phone. **Decided (owner): tag only** — the paper rules stay series-blind, so a same-day
+exit on a T2T stock is possible here while the exchange would refuse it; the red T2T tag in the add box is the
+whole mitigation. Recorded, not enforced.
 
 **Open:** the live-market checklist (a fill, a stop firing, a trigger) is still unrun — his Volume positions are
 open with no stops, and the alerts screen now shows exactly that. The 2027 holiday calendar and the 15:25
