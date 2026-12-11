@@ -98,6 +98,33 @@ def test_symbol_search_suggests_by_symbol_and_by_name(client):
     assert client.get("/instruments/search", params={"q": "r"}).json() == []
 
 
+def test_master_reloads_when_the_file_changes(tmp_path, monkeypatch):
+    """The monthly refresh swaps the file; the add box picks it up without a service restart."""
+    import gzip
+    import json
+    import os
+
+    from app import api as api_mod
+
+    master = tmp_path / "NSE.json.gz"
+
+    def write(symbols):
+        rows = [{"segment": "NSE_EQ", "instrument_type": "EQ", "trading_symbol": s,
+                 "instrument_key": f"NSE_EQ|{s}", "name": s} for s in symbols]
+        master.write_bytes(gzip.compress(json.dumps(rows).encode()))
+        st = master.stat()
+        os.utime(master, (st.st_atime, st.st_mtime + 5))       # a fresh mtime, as a download has
+        return master
+
+    monkeypatch.setattr(api_mod, "INSTRUMENT_MASTER", write(["AAA"]))
+    monkeypatch.setattr(api_mod, "_master_cache", None)
+    monkeypatch.setattr(api_mod, "_master_stamp", None)
+    assert list(api_mod._master()) == ["AAA"]
+
+    write(["BBB", "CCC"])                                       # the swap, same path
+    assert sorted(api_mod._master()) == ["BBB", "CCC"]
+
+
 def test_trade_for_trade_symbol_is_searchable_and_labelled(client):
     """A stock in the BE series must be findable and marked: the exchange allows delivery only.
 

@@ -1284,29 +1284,41 @@ def feed_status() -> dict:
 WATCHLIST_NAMES = PORTFOLIOS  # one list: a watchlist tab exists for every portfolio
 INSTRUMENT_MASTER = Path(__file__).resolve().parents[2] / "archive" / "NSE.json.gz"
 _master_cache: dict | None = None
+_master_stamp: tuple[float, int] | None = None
 
 
 def _master() -> dict:
-    """Equity instruments from the NSE master, keyed by trading symbol. Loaded once.
+    """Equity instruments from the NSE master, keyed by trading symbol.
 
     Two series are equity the owner can actually trade: EQ (normal) and BE (trade-for-trade:
     delivery only, no same-day square-off on the exchange). BE rows carry t2t=True so the app can
     label them instead of pretending they behave like EQ. Every other NSE_EQ series in the dump is
     debt, government paper or SME lots, not an equity.
+
+    Reloaded when the file's mtime or size changes, so the monthly refresh (scripts/
+    refresh_instrument_master.py) takes effect at the swap without a service restart. A missing file
+    keeps serving the loaded copy rather than blanking the add box.
     """
-    global _master_cache
-    if _master_cache is None:
+    global _master_cache, _master_stamp
+    try:
+        st = INSTRUMENT_MASTER.stat()
+        stamp: tuple[float, int] | None = (st.st_mtime, st.st_size)
+    except OSError:
+        stamp = None
+    if _master_cache is None or (stamp is not None and stamp != _master_stamp):
         import gzip
         import json
         with gzip.open(INSTRUMENT_MASTER, "rt", encoding="utf-8") as f:
             rows = json.load(f)
-        _master_cache = {}
+        cache = {}
         for r in rows:
             if r.get("segment") == "NSE_EQ" and r.get("instrument_type") in ("EQ", "BE"):
-                _master_cache.setdefault(r["trading_symbol"].upper(),
-                                         {"instrument_key": r["instrument_key"],
-                                          "name": r.get("name"),
-                                          "t2t": r.get("instrument_type") == "BE"})
+                cache.setdefault(r["trading_symbol"].upper(),
+                                 {"instrument_key": r["instrument_key"],
+                                  "name": r.get("name"),
+                                  "t2t": r.get("instrument_type") == "BE"})
+        _master_cache = cache
+        _master_stamp = stamp
     return _master_cache
 
 

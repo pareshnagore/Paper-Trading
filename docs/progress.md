@@ -35,6 +35,14 @@ deployed and on the phone. **Decided (owner): tag only** — the paper rules sta
 exit on a T2T stock is possible here while the exchange would refuse it; the red T2T tag in the add box is the
 whole mitigation. Recorded, not enforced.
 
+**Master refresh (11 Dec, 08:33):** decided with the owner — monthly, the 10th at 08:00 IST. Built
+`scripts/refresh_instrument_master.py` (download, verify ≥50k rows / ≥2,000 equity symbols / no more than a
+fifth lost, atomic swap, keeps `.prev`) and made `api._master()` reload on the file's mtime+size so a refresh
+needs no restart. Installed the cron line in `pareshnagore`'s crontab; log `~/leap/ops/master_refresh.log`.
+Ran it once: 89,236 → 90,056 rows, 2,959 → 2,983 equity symbols, HFCL **BE→EQ** (so yesterday's T2T tag no
+longer applies to it), 33 new, 9 dropped, none held or watched. Reload proven live: swapping the old file back
+at the same path made HFCL's `t2t` flag reappear with the service untouched. Backend 433 pass.
+
 **Open:** the live-market checklist (a fill, a stop firing, a trigger) is still unrun — his Volume positions are
 open with no stops, and the alerts screen now shows exactly that. The 2027 holiday calendar and the 15:25
 intraday probe remain open from chat 15.

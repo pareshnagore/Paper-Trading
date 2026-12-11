@@ -36,6 +36,15 @@ STATUS.bak-*.md files; do not work from them.
   Swap: `vm.swappiness` set to 10 on 4 Dec 2026, persisted in
   `/etc/sysctl.d/99-leap-swappiness.conf`. The 1 GB swapfile is kept as a spike buffer. Removal not decided;
   review after a week of memlog data.
+- **Instrument master refresh:** `scripts/refresh_instrument_master.py`, cron `0 8 10 * *` in
+  `pareshnagore`'s crontab (the 10th, 08:00 IST, pre-market), log `~/leap/ops/master_refresh.log`. Downloads
+  Upstox's `NSE.json.gz`, refuses a truncated or wrong-segment payload (≥50k rows, ≥2,000 equity symbols, and
+  no more than a fifth lost against the current file), then swaps atomically and keeps `NSE.json.gz.prev`.
+  `api._master()` reloads on the file's mtime/size change, so the swap needs no service restart — verified live
+  on 11 Dec (HFCL's `t2t` flag appeared and vanished with the file, process untouched). First run replaced the
+  30 Nov dump: 89,236 → 90,056 rows, 2,959 → 2,983 equity symbols, HFCL BE→EQ, 33 new, 9 dropped (none held
+  or watched). Series moves are the point: EQ↔BE changes silently mislabel a stock, which is how HFCL was
+  invisible to the add box.
 - **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
 - **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
   by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
@@ -69,8 +78,10 @@ STATUS.bak-*.md files; do not work from them.
   trade-for-trade), each BE hit is tagged `T2T` in the results, and add-by-typing resolves through the same
   master so the key comes from the ISIN. **Decided (owner, 10 Dec): tag only** — the paper rules stay
   series-blind, so an intraday stop on a T2T stock may exit the same day; the exchange would allow delivery
-  only. The tag is the warning, and nothing in the engine pretends otherwise.
-- Tests: backend 431 pass (symbol on every alert row), Flutter 24 pass, `flutter analyze` clean.
+  only. The tag is the warning, and nothing in the engine pretends otherwise. The 11 Dec master refresh moved
+  HFCL itself back to EQ, so it no longer carries the tag; other BE stocks still do.
+- Tests: backend 433 pass (symbol on every alert row; BE searchable and flagged; the master reloading on a file
+  change), Flutter 24 pass, `flutter analyze` clean.
   `api.py` deployed alone (backup `api.py.pre-alert-symbols-20261210`); APK rebuilt and installed 23:00.
 
 ### Trailing stop (TRAILING_GAP) (9 Dec 2026, deployed 07:15 IST)
