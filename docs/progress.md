@@ -6,7 +6,8 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ## Paper-trading session, 10 Dec 2026 (Chat 17: the portfolio screen 500, and four screen fixes)
 
-**Asked for:** the app showed no portfolio and no positions; then four enhancements from the owner.
+**Asked for:** the app showed no portfolio and no positions; then four enhancements from the owner; then
+"HFCL is not searchable — is it not in the symbol master?" (it was: BE series, filtered out by an EQ-only search).
 
 **Broke and fixed (22:36 IST):** a pending trailing stop carries no trigger price until its fill, and
 `risk._current_stop` still converted that column with `Decimal`, so `/portfolios/{id}/readout` and `/summary`
@@ -26,6 +27,12 @@ added); three tests pin it; backend 430 pass; only `risk.py` changed.
 
 **Verified:** backend 431 pass, Flutter 24 pass, `flutter analyze` clean; alerts live rows now read
 SAMMAANCAP/HIMATSEIDE/TRIDENT; the phone's requests after install are all 200.
+
+**HFCL (23:15):** the symbol master *has* it — `NSE_EQ|INE548A01028`, HFCL LIMITED, series **BE**
+(trade-for-trade); the search kept only `instrument_type == "EQ"`, so it was dropped. Fixed: the master now
+takes EQ + BE (2,959 symbols, 195 T2T), search results carry `t2t: true` and the add box tags them `T2T`;
+deployed and on the phone. Open question put to the owner: should the paper rules be made T2T-aware (a stop
+would have to exit next session, since the exchange allows delivery only), or is the tag enough?
 
 **Open:** the live-market checklist (a fill, a stop firing, a trigger) is still unrun — his Volume positions are
 open with no stops, and the alerts screen now shows exactly that. The 2027 holiday calendar and the 15:25

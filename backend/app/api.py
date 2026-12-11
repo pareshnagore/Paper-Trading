@@ -1287,7 +1287,13 @@ _master_cache: dict | None = None
 
 
 def _master() -> dict:
-    """Equity instruments from the NSE master, keyed by trading symbol. Loaded once."""
+    """Equity instruments from the NSE master, keyed by trading symbol. Loaded once.
+
+    Two series are equity the owner can actually trade: EQ (normal) and BE (trade-for-trade:
+    delivery only, no same-day square-off on the exchange). BE rows carry t2t=True so the app can
+    label them instead of pretending they behave like EQ. Every other NSE_EQ series in the dump is
+    debt, government paper or SME lots, not an equity.
+    """
     global _master_cache
     if _master_cache is None:
         import gzip
@@ -1296,10 +1302,11 @@ def _master() -> dict:
             rows = json.load(f)
         _master_cache = {}
         for r in rows:
-            if r.get("segment") == "NSE_EQ" and r.get("instrument_type") == "EQ":
+            if r.get("segment") == "NSE_EQ" and r.get("instrument_type") in ("EQ", "BE"):
                 _master_cache.setdefault(r["trading_symbol"].upper(),
                                          {"instrument_key": r["instrument_key"],
-                                          "name": r.get("name")})
+                                          "name": r.get("name"),
+                                          "t2t": r.get("instrument_type") == "BE"})
     return _master_cache
 
 
@@ -1357,7 +1364,9 @@ def search_instruments(q: str = "", limit: int = 5) -> list[dict]:
     contains.sort()
     out = []
     for sym, hit in (starts + contains)[:max(1, min(limit, 10))]:
-        out.append({"symbol": sym, "name": hit.get("name"), "instrument_key": hit["instrument_key"]})
+        out.append({"symbol": sym, "name": hit.get("name"),
+                    "instrument_key": hit["instrument_key"],
+                    **({"t2t": True} if hit.get("t2t") else {})})
     return out
 
 

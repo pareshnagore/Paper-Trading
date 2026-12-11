@@ -468,7 +468,21 @@ class _SymbolSearchDialogState extends State<_SymbolSearchDialog> {
                       ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: Text('${h['symbol']}'),
+                        title: Row(children: [
+                          Text('${h['symbol']}'),
+                          // Trade-for-trade: the exchange allows delivery only, so a same-day exit
+                          // is not possible. Worth saying before it is added, not after.
+                          if (h['t2t'] == true)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: Text('T2T',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.5,
+                                      color: Theme.of(context).colorScheme.error)),
+                            ),
+                        ]),
                         subtitle: Text('${h['name'] ?? ''}',
                             maxLines: 1, overflow: TextOverflow.ellipsis),
                         onTap: () => Navigator.pop(context, h['symbol'] as String),

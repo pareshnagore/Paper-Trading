@@ -51,7 +51,6 @@ STATUS.bak-*.md files; do not work from them.
 ## Done (built and verified)
 
 ### 10 Dec 2026: four screen fixes (deployed 22:58 IST, APK 23:00)
-
 - **Order sheet: the order's share of the portfolio** is measured against **total funds (equity: cash plus the
   marked value of open positions)**, not against free cash. Measured against free cash one order read as a huge
   "used" slice of a half-empty purse. The line now reads `Free in <portfolio>: ₹X · Y% of ₹Z total`, the same
@@ -65,6 +64,11 @@ STATUS.bak-*.md files; do not work from them.
 - **The watchlist tab survives leaving the screen.** The shell rebuilds the page on every tab change, so the
   selected list is remembered in a process-level variable (`kLastWatchIndex`): coming back reopens the same
   list, and a cold start still begins at the first one.
+- **Symbol search covers the BE (trade-for-trade) series too**: HFCL sat in BE, so an EQ-only master made it
+  invisible in the add box although the master had it all along. Search now reads EQ + BE (2,959 symbols, 195
+  trade-for-trade), each BE hit is tagged `T2T` in the results, and add-by-typing resolves through the same
+  master so the key comes from the ISIN. The paper rules are **not** T2T-aware yet: an intraday stop on such a
+  stock would exit the same day, which the exchange does not allow (delivery only) — left to the owner to decide.
 - Tests: backend 431 pass (symbol on every alert row), Flutter 24 pass, `flutter analyze` clean.
   `api.py` deployed alone (backup `api.py.pre-alert-symbols-20261210`); APK rebuilt and installed 23:00.
 

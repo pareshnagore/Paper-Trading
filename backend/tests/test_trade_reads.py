@@ -96,3 +96,17 @@ def test_symbol_search_suggests_by_symbol_and_by_name(client):
     assert any(h["symbol"] == "RELIANCE" for h in by_name)
     assert len(hits) <= 5
     assert client.get("/instruments/search", params={"q": "r"}).json() == []
+
+
+def test_trade_for_trade_symbol_is_searchable_and_labelled(client):
+    """A stock in the BE series must be findable and marked: the exchange allows delivery only.
+
+    HFCL sat in BE, so an EQ-only master made it invisible in the add box even though the master
+    has it - the owner read that as "not in the symbol master".
+    """
+    hit = [h for h in client.get("/instruments/search", params={"q": "HFCL"}).json()
+           if h["symbol"] == "HFCL"][0]
+    assert hit["instrument_key"] == "NSE_EQ|INE548A01028"      # the right row, by ISIN
+    assert hit["t2t"] is True
+    assert "t2t" not in client.get("/instruments/search", params={"q": "RELIANCE"}).json()[0]
+    assert client.post("/watchlists/Swing/items", json={"symbol": "HFCL"}).status_code == 200
