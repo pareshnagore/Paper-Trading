@@ -1,9 +1,19 @@
 # Paper-trading app ("Sulfur"): status
 
-Updated 9 Dec 2026, 01:45 IST. Source of truth for the project. Older notes are in
+Updated 12 Dec 2026, 21:25 IST. Source of truth for the project. Older notes are in
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
+- **Live now (11-12 Dec):** the 10 Dec screen fixes and the master refresh are deployed and the phone has the
+  matching APK. `leap` runs commit `394ab63`+`c43a8ee` file copies (no git on the VM); `api.py`
+  (`*.pre-alert-symbols-20261210`, `*.pre-t2t-20261210`, `*.pre-master-reload-20261211`) and `risk.py`
+  (`risk.py.pre-pending-trail-20261210`) are the files touched since the 9 Dec trailing deploy. Zero 5xx in the
+  journal since 11 Dec 09:00; EOD ran both sessions (10 Dec 33 instruments, 11 Dec 37, all SAVED); the 15:20
+  reminder fired 11 Dec and is next due Mon 14 Dec; the 15:30 cutoff expired one DAY order on 11 Dec.
+- **First live trailing stop is armed:** Momentum's NYKAA (225 @ 366.59) carries a `TRAILING_GAP` sell, gap ₹22,
+  current trigger ₹353.75 — it has trailed up from its arming trigger and is waiting for the price.
+  Momentum also has a working URBANCO buy, 750 @ 184 (GTC, ₹1,38,000 reserved). Volume holds SAMMAANCAP 800,
+  HIMATSEIDE 1500 and TRIDENT 3000 with **no stop** — that is what the alerts screen reports.
 - **Deployed 9 Dec 07:15:54 IST:** the trailing stop (`TRAILING_GAP`, commit `c8b8f37`). The five backend files
   were checksum-matched to the commit before shipping (`*.pre-trailing-20261209` kept beside each), the migration
   was dry-run on a consistent copy of the live database first, then the restart ran it for real. Backup:
@@ -490,10 +500,12 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
 - Reconnect backoff fix in the feed worker (grows on silent connections; resets only after a frame).
 
 ## Pending: build (v2)
-1. **Trailing stop, 1% trail.** Decided 28 Nov 2026. Stop follows the high-water mark at 1% below it, moves
-   up only, each move stored as a new version. Not built.
+1. **Trailing stop, 1% trail.** Decided 28 Nov 2026 as "1% below the high". **Shipped 9 Dec as `TRAILING_GAP`
+   with the gap in rupees per share**, not a percentage (owner's call before the build), moving up only and
+   stored on the order row (`trail_gap`, `hwm_price`). A percentage form was not built and is not planned
+   unless the owner asks.
 2. **Alerts by push notification (FCM).** Built and deployed 6 Dec 2026 (see Done). Open: on-device receipt
-   to be confirmed, and the first live event waits for Monday's session.
+   to be confirmed, and the first live event waits for a session where a stop or reminder fires.
 3. **Custom watchlists (design agreed 6 Dec, not built).** Lists become rows the user creates in the app;
    only Momentum, Value, Swing and Volume stay permanent (their portfolios depend on the names). Add a
    `portfolio_id` to each watchlist row so the order sheet opens on a remembered portfolio (a new list
