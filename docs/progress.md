@@ -6,14 +6,14 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ## Paper-trading session, 10 Dec 2026 (Chat 17: the portfolio screen 500, and four screen fixes)
 
-**Asked for:** the app showed no portfolio and no positions; then four enhancements from the owner; then
-"HFCL is not searchable — is it not in the symbol master?" (it was: BE series, filtered out by an EQ-only search).
+**Asked for:** the app showed no portfolio and no positions; then four enhancements; then why a symbol was not
+searchable (answer: the master had it, in the BE series, and the search kept only EQ).
 
 **Broke and fixed (22:36 IST):** a pending trailing stop carries no trigger price until its fill, and
 `risk._current_stop` still converted that column with `Decimal`, so `/portfolios/{id}/readout` and `/summary`
-answered 500 for every portfolio holding any trade. An unfilled NYKAA buy carrying a trailing bracket (gap 22)
-was the trigger. A stop with no price is now reported as one (`stop` and `planned_risk` None, no open risk
-added); three tests pin it; backend 430 pass; only `risk.py` changed.
+answered 500 for every portfolio holding any trade — a trade whose buy had not filled was enough. A stop with no
+price is now reported as one (`stop` and `planned_risk` None, no open risk added); three tests pin it; backend
+430 pass; only `risk.py` changed.
 
 **Built (deployed 22:58, APK 23:00):**
 - Order sheet: the order's share is now of **total funds (equity)**, not free cash — `Free in <portfolio>: ₹X ·
@@ -25,27 +25,24 @@ added); three tests pin it; backend 430 pass; only `risk.py` changed.
 - The watchlist tab is remembered for the life of the app process (`kLastWatchIndex`), so leaving the screen and
   coming back reopens the same list while a cold start still starts at the first one.
 
-**Verified:** backend 431 pass, Flutter 24 pass, `flutter analyze` clean; alerts live rows now read
-SAMMAANCAP/HIMATSEIDE/TRIDENT; the phone's requests after install are all 200.
+**Verified:** backend 431 pass, Flutter 24 pass, `flutter analyze` clean; every alert row carries a symbol; the
+phone's requests after install are all 200.
 
-**HFCL (23:15):** the symbol master *has* it — `NSE_EQ|INE548A01028`, HFCL LIMITED, series **BE**
-(trade-for-trade); the search kept only `instrument_type == "EQ"`, so it was dropped. Fixed: the master now
-takes EQ + BE (2,959 symbols, 195 T2T), search results carry `t2t: true` and the add box tags them `T2T`;
-deployed and on the phone. **Decided (owner): tag only** — the paper rules stay series-blind, so a same-day
-exit on a T2T stock is possible here while the exchange would refuse it; the red T2T tag in the add box is the
-whole mitigation. Recorded, not enforced.
+**BE series (23:15):** the master had the symbol, but in the BE (trade-for-trade) series, and the search kept only
+`instrument_type == "EQ"`. The master now takes EQ + BE, results carry `t2t: true` and the add box tags them
+`T2T`, with the key still resolved from the ISIN. **Decided (owner): tag only** — the paper rules stay
+series-blind, so a same-day exit on a T2T stock is possible here while the exchange would refuse it; the tag is
+the whole mitigation. Recorded, not enforced.
 
-**Master refresh (11 Dec, 08:33):** decided with the owner — monthly, the 10th at 08:00 IST. Built
-`scripts/refresh_instrument_master.py` (download, verify ≥50k rows / ≥2,000 equity symbols / no more than a
-fifth lost, atomic swap, keeps `.prev`) and made `api._master()` reload on the file's mtime+size so a refresh
-needs no restart. Installed the cron line in `pareshnagore`'s crontab; log `~/leap/ops/master_refresh.log`.
-Ran it once: 89,236 → 90,056 rows, 2,959 → 2,983 equity symbols, HFCL **BE→EQ** (so yesterday's T2T tag no
-longer applies to it), 33 new, 9 dropped, none held or watched. Reload proven live: swapping the old file back
-at the same path made HFCL's `t2t` flag reappear with the service untouched. Backend 433 pass.
+**Master refresh (11 Dec, 08:33):** owner's decision — monthly, the 10th at 08:00 IST.
+`scripts/refresh_instrument_master.py` downloads Upstox's NSE dump, verifies it (≥50k rows, ≥2,000 equity
+symbols, no more than a fifth lost against the current file), swaps atomically and keeps `.prev`;
+`api._master()` reloads on the file's mtime+size so a refresh needs no restart. Cron in `pareshnagore`'s
+crontab, log `~/leap/ops/master_refresh.log`. The first run moved symbols between EQ and BE, which is exactly
+why the job exists: a stale dump silently mislabels a stock instead of erroring. Reload proven live by swapping
+the old file back at the same path. Backend 433 pass.
 
-**Open:** the live-market checklist (a fill, a stop firing, a trigger) is still unrun — his Volume positions are
-open with no stops, and the alerts screen now shows exactly that. The 2027 holiday calendar and the 15:25
-intraday probe remain open from chat 15.
+**Open:** 2027 holiday calendar (owner supplies it); the 15:25 intraday probe stays parked.
 
 ---
 
@@ -95,7 +92,7 @@ within seconds of install.
 **Fixed 10 Dec (deployed 22:36 IST): the portfolio screen went blank.** A pending trailing stop carries no
 trigger price until its fill, and `risk._current_stop` still converted that column to `Decimal` — so
 `/portfolios/{id}/readout` and `/summary` answered 500 for every portfolio holding any trade, and the app showed
-no cards and no positions. An unfilled NYKAA buy carrying a trailing bracket (gap 22) was the trigger. The
+no cards and no positions. A trade whose buy had not filled yet, carrying a trailing bracket, was enough. The
 readout now reports a stop with no price as exactly that (`stop` and `planned_risk` None, no open risk added);
 three tests pin it, backend 430 pass, only `risk.py` changed on the VM.
 

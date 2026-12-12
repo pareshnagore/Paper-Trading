@@ -41,10 +41,10 @@ STATUS.bak-*.md files; do not work from them.
   Upstox's `NSE.json.gz`, refuses a truncated or wrong-segment payload (≥50k rows, ≥2,000 equity symbols, and
   no more than a fifth lost against the current file), then swaps atomically and keeps `NSE.json.gz.prev`.
   `api._master()` reloads on the file's mtime/size change, so the swap needs no service restart — verified live
-  on 11 Dec (HFCL's `t2t` flag appeared and vanished with the file, process untouched). First run replaced the
-  30 Nov dump: 89,236 → 90,056 rows, 2,959 → 2,983 equity symbols, HFCL BE→EQ, 33 new, 9 dropped (none held
-  or watched). Series moves are the point: EQ↔BE changes silently mislabel a stock, which is how HFCL was
-  invisible to the add box.
+  on 11 Dec (a symbol's `t2t` flag appeared and vanished with the file, process untouched). First run: 89,236 →
+  90,056 rows, 2,959 → 2,983 equity symbols, moves in both directions between EQ and BE, 33 new and 9 dropped
+  symbols. Series moves are the point: an EQ↔BE change silently mislabels a stock, which is what hid one from
+  the add box.
 - **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
 - **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
   by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
@@ -73,13 +73,13 @@ STATUS.bak-*.md files; do not work from them.
 - **The watchlist tab survives leaving the screen.** The shell rebuilds the page on every tab change, so the
   selected list is remembered in a process-level variable (`kLastWatchIndex`): coming back reopens the same
   list, and a cold start still begins at the first one.
-- **Symbol search covers the BE (trade-for-trade) series too**: HFCL sat in BE, so an EQ-only master made it
-  invisible in the add box although the master had it all along. Search now reads EQ + BE (2,959 symbols, 195
-  trade-for-trade), each BE hit is tagged `T2T` in the results, and add-by-typing resolves through the same
-  master so the key comes from the ISIN. **Decided (owner, 10 Dec): tag only** — the paper rules stay
-  series-blind, so an intraday stop on a T2T stock may exit the same day; the exchange would allow delivery
-  only. The tag is the warning, and nothing in the engine pretends otherwise. The 11 Dec master refresh moved
-  HFCL itself back to EQ, so it no longer carries the tag; other BE stocks still do.
+- **Symbol search covers the BE (trade-for-trade) series too**: a stock sitting in BE was invisible in the add box
+  although the master had it all along, because the search kept only `instrument_type == "EQ"`. Search now reads
+  EQ + BE (2,959 symbols, 195 trade-for-trade), each BE hit is tagged `T2T` in the results, and add-by-typing
+  resolves through the same master so the key comes from the ISIN. **Decided (owner, 10 Dec): tag only** — the
+  paper rules stay series-blind, so an intraday stop on a T2T stock may exit the same day; the exchange would
+  allow delivery only. The tag is the warning, and nothing in the engine pretends otherwise. Series membership
+  changes month to month, so the tag follows the master, not a stored list.
 - Tests: backend 433 pass (symbol on every alert row; BE searchable and flagged; the master reloading on a file
   change), Flutter 24 pass, `flutter analyze` clean.
   `api.py` deployed alone (backup `api.py.pre-alert-symbols-20261210`); APK rebuilt and installed 23:00.
@@ -127,8 +127,8 @@ across the session close**, and the buy sheet may carry a trailing bracket.
 - **10 Dec, fixed and deployed 22:36 IST — the readout crashed the whole portfolio screen.** A pending
   trailing stop has no trigger price until the arming fill (by design), and `risk._current_stop` still did
   `Decimal(cur["trigger_price"])`, so `/portfolios/{id}/readout` and `/summary` answered 500 for every
-  portfolio containing any trade — the app showed no cards and no positions. An unfilled NYKAA buy carrying a
-  trailing bracket was the trigger. A stop with no price is now reported as one: `TradeRisk.stop` and
+  portfolio containing any trade — the app showed no cards and no positions. A buy that had not filled yet,
+  carrying a trailing bracket, was enough. A stop with no price is now reported as one: `TradeRisk.stop` and
   `planned_risk` stay None and it adds no open risk. `risk.py` only, backup `risk.py.pre-pending-trail-20261210`;
   all four portfolios answer 200 afterwards. Lesson recorded: a nullable column added for a new rule must be
   audited at every read site, and a text-to-Decimal conversion is the usual crash point.
@@ -366,8 +366,8 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
   and 265,875 rows, equal to the batch counts in `minute_ohlc.log` (80,250 index + 185,625 equity). Duplicate check
   not run.
 - `data/eod.db` `eod_bars` has 19, 18, 19 and 19 rows for 30 Nov, 1, 2 and 3 Dec (writer not checked).
-- NYKAA DAILY_CLOSE stop (trade `tr_6647483e`): breached at 2 Dec EOD; NEXT_SESSION DAY limit 359.35 filled
-  20 @ 361.90 on 3 Dec 09:15:13. Trade CLOSED, realised 162.90 gross.
+- DAILY_CLOSE stop path verified live: a stop breached at one EOD, the NEXT_SESSION DAY limit filled 20 shares
+  at the next open (09:15:13), and the trade closed with gross P&L recorded.
 - Trigger hook: 0 'trigger hook failed' lines in the leap journal on 3 Dec.
 - Feed live on 4 Dec (checked): `feed_stale` false, `feed_age_ms` 967.
 
