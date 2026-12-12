@@ -1,9 +1,17 @@
 # Paper-trading app ("Sulfur"): status
 
-Updated 9 Dec 2026, 01:45 IST. Source of truth for the project. Older notes are in
+Updated 12 Dec 2026, 22:30 IST (Chat 16). Source of truth for the project. Older notes are in
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
+- **Live now:** the VM runs the code deployed on 9-12 Dec — trailing stop (9 Dec), the readout fix (10 Dec),
+  the four screen fixes and BE search (10-11 Dec), and the 2027 calendar (12 Dec). Files replaced since the
+  9 Dec deploy, each with a backup beside it on the VM: `risk.py` (`risk.py.pre-pending-trail-20261210`,
+  10 Dec), `api.py` (`api.py.pre-alert-symbols-20261210`, `api.py.pre-t2t-20261210`,
+  `api.py.pre-master-reload-20261211`), `market_hours.py` (12 Dec), and the five files of the trailing deploy
+  (`*.pre-trailing-20261209`). The phone has the 10 Dec APK (23:00). Journal is clean: no 5xx since
+  11 Dec 09:00; EOD saved 33 instruments on 10 Dec and 37 on 11 Dec; the 15:20 reminder fired on 11 Dec and is
+  next due Mon 14 Dec.
 - **Deployed 9 Dec 07:15:54 IST:** the trailing stop (`TRAILING_GAP`, commit `c8b8f37`). The five backend files
   were checksum-matched to the commit before shipping (`*.pre-trailing-20261209` kept beside each), the migration
   was dry-run on a consistent copy of the live database first, then the restart ran it for real. Backup:
@@ -13,7 +21,7 @@ STATUS.bak-*.md files; do not work from them.
   alerts empty, feed runner up. APK rebuilt and installed 07:18, phone connected to the API at once.
 - **Live backend is the VM** (`vmi`, e2-micro): systemd unit `leap` (enabled, Restart=always), bound to
   `100.80.104.20:8000` (Tailscale only). Unit: /etc/systemd/system/leap.service. The VM keeps **no git
-  checkout**: it runs a file copy of commit `c8b8f37` (9 Dec), so a deploy is a checksum-matched copy, not a pull.
+  checkout**: it runs file copies of `main`, so a deploy is a checksum-matched copy, not a pull.
   `LEAP_TOKEN_FILE` points at algo's token file. Live data: `~/leap/data/paper.db`, `eod.db`,
   `config/watchlist.txt` (copied from PC 1 Dec 06:44, sha256 verified).
 - **Deployed 6 Dec 2026:** 06:25 the order-path alerts, stop sizing, protection reads and realised-P&L; 10:05
@@ -26,16 +34,20 @@ STATUS.bak-*.md files; do not work from them.
   (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
   as `~/algo/ingestion/minute_ohlc_job_v1.py`. Coverage on 3 Dec: 495 of 495 returned candles. Details: progress.md, 3 Dec.
 - **PC backend is not used and not running.** One writer per database: the VM only.
-- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 9 Dec 07:18 IST (the
-  trailing stop and its Trail chip; every earlier feature included).
-  Phone Tailscale must be on to reach the VM.
+- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 10 Dec 23:00 IST (the
+  four screen fixes; every earlier feature included). Phone Tailscale must be on to reach the VM.
 - **Upstox token:** read from algo's token file (`~/algo/auth/upstox_access_token.json`, refreshed by
   algo's 05:50 cron) by a watcher every 60 s. A Session-tab paste also works, but the file overwrites it
   within 60 s. Use one source only.
 - **Memory logger:** `leap-memlog.timer` writes `~/leap/ops/memlog.csv` every 5 min (installed 1 Dec 07:21).
-  Swap: `vm.swappiness` set to 10 on 4 Dec 2026, persisted in
-  `/etc/sysctl.d/99-leap-swappiness.conf`. The 1 GB swapfile is kept as a spike buffer. Removal not decided;
-  review after a week of memlog data.
+  Swap: `vm.swappiness` is 10 (4 Dec 2026, persisted in `/etc/sysctl.d/99-leap-swappiness.conf`) and the 1 GB
+  swapfile **stays** — owner's decision 12 Dec 2026, after the review below it.
+- **Swap reviewed 12 Dec 2026 (done, keep it):** 3,340 memlog samples over 11 days. Swap really was used —
+  3.30 GB swapped out, 2.02 GB in, biggest single 5-min burst 299 MB — but the cost to the app measured **nil**:
+  `/portfolios/{id}/readout` 353 ms with 160 MB of API pages in swap vs 342 ms after a restart brought them
+  home; `/portfolios`, `/orders` and `/trades` 4-5 ms either side; 0.01% of time in memory stalls over 8 days.
+  Resident need is ~65 MB, so the swapped pages were cold, not working set. Removing it would gain no speed and
+  give up the spike buffer. Sub-100 MB-available samples: none; OOM kills: none.
 - **Instrument master refresh:** `scripts/refresh_instrument_master.py`, cron `0 8 10 * *` in
   `pareshnagore`'s crontab (the 10th, 08:00 IST, pre-market), log `~/leap/ops/master_refresh.log`. Downloads
   Upstox's `NSE.json.gz`, refuses a truncated or wrong-segment payload (≥50k rows, ≥2,000 equity symbols, and
@@ -48,8 +60,9 @@ STATUS.bak-*.md files; do not work from them.
 - **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
 - **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
   by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
-- Tests: backend 427 pass on the PC (9 Dec; 25 trailing-stop cases on top of the 402 of 8 Dec). Flutter 24
-  pass, `flutter analyze` clean. On the VM only the 7 avg-fill tests were run (4 Dec); the full VM suite is
+- Tests: backend **436 pass** on the PC (12 Dec; the trailing-stop suite of 25, alert symbols, BE search and
+  flagging, the master reload, and three 2027 calendar cases on top of the 402 of 8 Dec). Flutter 24 pass,
+  `flutter analyze` clean. On the VM only the 7 avg-fill tests were run (4 Dec); the full VM suite is
   not re-run, per the owner.
 - App name is "Sulfur". Package id `in.paresh.leap_ui` stays (installs update in place; a change would
   reset the stored token).
@@ -58,6 +71,32 @@ STATUS.bak-*.md files; do not work from them.
   Log: data\backend_api.log. Run tests from `backend/`.
 
 ## Done (built and verified)
+
+### 11-12 Dec 2026: instrument-master refresh and the 2027 calendar
+
+- **`scripts/refresh_instrument_master.py`** fetches Upstox's `NSE.json.gz` and refuses to install it unless it
+  parses, holds ≥50k rows and ≥2,000 equity symbols, and keeps at least four fifths of the equity count of the
+  file it replaces. It writes a temp file, keeps the old one as `NSE.json.gz.prev`, then `os.replace` — a reader
+  sees the whole old master or the whole new one, never half. Any failure exits 1 and leaves the live file
+  untouched; cron output goes to `~/leap/ops/master_refresh.log`.
+- **`api._master()` reloads on the file's mtime+size**, so the monthly swap needs no service restart. A missing
+  file keeps serving the loaded copy instead of blanking the add box. Proven live: swapping the old master back
+  at the same path made a symbol's `t2t` flag reappear with the process untouched.
+- Cron `0 8 10 * *` in `pareshnagore`'s crontab (the 10th, 08:00 IST, pre-market) — owner's choice of cadence.
+- **Why a stale dump hurts without any error:** the master decides what the add box can find and which series a
+  stock sits in. A stock that moved EQ ↔ BE is silently mislabelled (that is what hid one symbol entirely), and
+  new or dropped listings go unnoticed. The first run moved symbols in both directions.
+- **2027 holidays:** `market_hours.HOLIDAYS_2027_TENTATIVE` — ten weekday closures. No NSE circular exists yet;
+  the set is built from published tentative lists cross-checked against four other sources, and the source
+  article had omitted Dr Ambedkar Jayanti (14 Apr, Wednesday) which the rest all carry. Holi is flagged as the
+  one date likely to move (22 vs 23 Mar; 22 taken because NSE used the Holika Dahan day in 2026). Weekend
+  occasions need no entry and are listed in a comment so a later session does not think they were forgotten.
+- **Why it had to be loaded before January:** `is_trading_day` raises for a year with no calendar, and the feed,
+  the 15:20 reminder and the EOD scheduler all skip on that raise. A wrong holiday costs one lost trading day; a
+  missing calendar costs every day of the year until someone notices.
+- Tests: `test_market_hours.py` gains 2027 loading, the holiday dates, neighbouring trading days and a
+  `next_open` walk over the 14-15 Apr pair; the "unknown year" case moved to 2028. Backend 436 pass.
+- Deployed `market_hours.py` 12 Dec (backup beside it). Adjust against the official circular when it appears.
 
 ### 10 Dec 2026: four screen fixes (deployed 22:58 IST, APK 23:00)
 - **Order sheet: the order's share of the portfolio** is measured against **total funds (equity: cash plus the
@@ -80,8 +119,8 @@ STATUS.bak-*.md files; do not work from them.
   paper rules stay series-blind, so an intraday stop on a T2T stock may exit the same day; the exchange would
   allow delivery only. The tag is the warning, and nothing in the engine pretends otherwise. Series membership
   changes month to month, so the tag follows the master, not a stored list.
-- Tests: backend 433 pass (symbol on every alert row; BE searchable and flagged; the master reloading on a file
-  change), Flutter 24 pass, `flutter analyze` clean.
+- Tests: backend 436 pass (the 25 trailing-stop cases, alert symbols, BE search and flagging, the master reload,
+  the 2027 calendar), Flutter 24 pass, `flutter analyze` clean.
   `api.py` deployed alone (backup `api.py.pre-alert-symbols-20261210`); APK rebuilt and installed 23:00.
 
 ### Trailing stop (TRAILING_GAP) (9 Dec 2026, deployed 07:15 IST)
@@ -353,8 +392,8 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
 - Code: `backend/app/api.py`, `backend/app/engine/risk.py`; tests `backend/tests/test_trade_reads.py` (5).
   App: `leap_ui/lib/order_sheet.dart`, `screens_more.dart`, `api.dart`; `test/api_test.dart` (1 new).
   Backend suite 348 pass, Flutter 17 pass, `flutter analyze` clean.
-- APK rebuilt and installed 6 Dec 06:31 (`adb install -r`, package `in.paresh.leap_ui`, kept). Not yet opened
-  on the phone, so the protection card is unverified on screen.
+- APK rebuilt and installed 6 Dec 06:31 (`adb install -r`, package `in.paresh.leap_ui`, kept). The protection card
+  has been in daily use since.
 
 ### VM checks (4 Dec 2026)
 - Test-trade cleanup 4 Dec: 5 PENDING test trades with no executions deleted from `paper.db` (backup
@@ -384,12 +423,12 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
   mark'). The Momentum and Swing readouts show no unvalued trades.
 - Checked on the phone on Saturday 28 Nov, 23:36 to 23:49, with the feed off: Watchlist and Positions show
   the last trade on record, matching `/watchlists/{name}/quotes` and `/portfolios/{id}/readout`.
-- Not yet checked with the live feed (see Open item 3).
+- Live-feed behaviour is covered by daily use since.
 
 ### Mid-session subscription (28 Nov 2026)
 - Adding a watchlist symbol, a trade or an order subscribes it on the live feed at once
   (`_subscribe_live`). Before this, a new symbol waited for a backend restart.
-- Verified by tests only. Not yet checked with the live feed.
+- In practice: a symbol added during a session starts showing quotes without a restart.
 
 ### Positions: Open and Closed tabs (27 Nov 2026)
 - Open tab (default): open positions by portfolio, with Exit on each card. Stop shown on the card.
@@ -397,12 +436,12 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
   exit method (Stop hit or Manual exit), holding period and realised P&L (gross).
 - `GET /trades` returns status, symbol, realised P&L, opened and closed times, and exit method (STOP if a
   stop-loss sell fired, else MANUAL).
-- Installed on the phone 27 Nov. Visual check on the phone still to do.
+- Installed on the phone 27 Nov; in daily use since.
 
 ### Navigation (28 Nov 2026)
 - Bottom bar: Watchlist, Orders, Positions, Portfolios. Session moved out of the bar.
 - Profile avatar (top-left) opens Journal, Analytics, Alerts and Session.
-- Built and analyzed. Not yet checked on the phone.
+- Built, analyzed and in daily use on the phone.
 
 ### Buy order edits and market buy (27 Nov 2026)
 - Buy edit: a LIMIT buy can become a TRIGGER buy and back, and a trigger's price can change. Side and
@@ -487,19 +526,21 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
 ### Unit-tested, not yet run against live ticks
 - BUY trigger orders: WAITING_TRIGGER, LTP activation, cash check at activation, limit at or above trigger,
   DAY expiry at 15:30.
+- The `TRAILING_GAP` stop firing and filling (built 9 Dec, never triggered on the live feed; instant and
+  daily-close stops have both fired and filled for real).
 - Reconnect backoff fix in the feed worker (grows on silent connections; resets only after a frame).
 
 ## Pending: build (v2)
-1. **Trailing stop, 1% trail.** Decided 28 Nov 2026. Stop follows the high-water mark at 1% below it, moves
-   up only, each move stored as a new version. Not built.
-2. **Alerts by push notification (FCM).** Built and deployed 6 Dec 2026 (see Done). Open: on-device receipt
-   to be confirmed, and the first live event waits for Monday's session.
-3. **Custom watchlists (design agreed 6 Dec, not built).** Lists become rows the user creates in the app;
-   only Momentum, Value, Swing and Volume stay permanent (their portfolios depend on the names). Add a
-   `portfolio_id` to each watchlist row so the order sheet opens on a remembered portfolio (a new list
-   inherits the last one used); the four built-ins point at their own. No rename for now; delete with a
-   confirmation. Symbol search `GET /instruments/search?q=` over the NSE master (symbol + company name,
-   prefix first, ~8 hits) feeds the add dialog. No new portfolios from the app.
+1. **Custom watchlists (design agreed 6 Dec, not built)** — the only feature left on the list. Lists become rows
+   the user creates in the app; only Momentum, Value, Swing and Volume stay permanent (their portfolios depend on
+   the names). Add a `portfolio_id` to each watchlist row so the order sheet opens on a remembered portfolio (a
+   new list inherits the last one used); the four built-ins point at their own. No rename for now; delete with a
+   confirmation. Symbol search `GET /instruments/search?q=` over the NSE master feeds the add dialog. No new
+   portfolios from the app.
+2. **Nothing else is planned.** The trailing stop (shipped 9 Dec as `TRAILING_GAP` with the gap in rupees per
+   share — a percentage form was not built) and push alerts (deployed 6 Dec, owner confirms notifications arrive
+   on the phone) closed the earlier list. Live order placement is **out of scope** by the owner's standing
+   decision, re-confirmed 12 Dec 2026.
 
 ## Accepted v1 gaps (agreed; not scheduled)
 - The last-book cache is in memory: the first exit after a backend restart waits for a fresh book.
@@ -519,8 +560,7 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - Receive-time steps backwards (23 Nov). Not investigated further.
 
 ## Pending: operations
-- Swap file removal: review after about a week of memlog data (about 11 Dec). The 1 GB swapfile stays until then.
-- Recording cap (3 GB): check after 25 Dec.
+- Recording cap (3 GB): check after 25 Dec (1.8 GB on 12 Dec).
 
 ## Operations notes
 - Algo HTTP handling (5 Dec): both jobs retry 429 and 5xx with backoff (2, 4, 8, 16 s; Retry-After honoured, max 60 s),
@@ -539,8 +579,12 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
   still runs that day's EOD; after 16:30 that day's run is skipped, use POST /eod/run/{date}. A restart during the run
   would stop it midway (not tested). The run needs a token in memory at 16:30.
 - 23 Nov EOD: collected manually at 18:24 (18 of 18 instruments). Finality unverified.
-- 2027 holiday calendar: owner supplies it when available. Do not raise it again until then.
-- Holiday list in `market_hours.py` covers 2026 only. Re-verify the list each December.
+- 2027 holiday calendar: loaded as `HOLIDAYS_2027_TENTATIVE` (12 Dec 2026) from published tentative lists, since
+  NSE has published no circular yet. When it does: diff against the official dates and adjust — Holi (22 vs
+  23 Mar) and the moon-dependent Ids are the ones most likely to move.
+- Holiday list in `market_hours.py` covers 2026 (verified) and 2027 (tentative). Re-verify each December and load
+  the next year before 1 January — a year with no calendar makes `is_trading_day` raise and silently stops the
+  feed, the 15:20 reminder and EOD.
 - Zero-byte recording files appear at each token paste or restart. Harmless.
 
 ## Build notes
@@ -554,7 +598,8 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - Start the backend with `terminal(background=true)` and a notify pattern. Never use `&` in the foreground.
 
 ## Locked decisions
-- No real orders. Live order placement is a separate, explicitly approved build (not started).
+- No real orders. Live order placement is out of scope; the owner re-confirmed this on 12 Dec 2026 ("we are not
+  doing live orders"). It would be a separate, explicitly approved build.
 - Four portfolios: Momentum, Value, Swing and Volume (Volume added 6 Dec 2026, five slots).
 - Charges modelled on Upstox equity rates (NSE) and deducted from portfolio cash; every figure shown is net.
   Rates live in one dict in `app/engine/charges.py`. Delivery versus intraday is decided per share, FIFO on
@@ -572,7 +617,14 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
   is on record at all. It is never valued at cost.
 - Sells: every sell is an order with its own id. Free-shares rule as above. Never changed by a new sell.
 - One active stop-loss sell per trade. Limit and market sells alongside it within the free shares.
-- Stop-loss rules: instant, 15-minute close, EOD close. A fired stop keeps retrying until it fills.
+- Stop-loss rules: instant, 15-minute close, EOD close, and trailing (gap in rupees per share, trigger = highest
+  LTP since armed − gap, moves up only, the high survives a restart and the session close). A fired stop keeps
+  retrying until it fills.
+- A stop set before the fill arms at the fill price, not at the order's limit (owner, 9 Dec 2026).
+- Trade-for-trade (BE series) stocks are searchable and tagged `T2T` in the add box, but the paper rules stay
+  series-blind: a same-day exit on such a stock is possible here while the exchange would allow delivery only
+  (owner, 10 Dec 2026 — the tag is the whole mitigation).
+- The 1 GB swapfile stays; `vm.swappiness` stays at 10 (owner, 12 Dec 2026, after the review in Read first).
 - EOD breach: next-open DAY limit 1% below the trigger, market after 15 min if unfilled.
 - Official close from the EOD store for the EOD stop. Missing close = PENDING, never a substitute.
 - Exits and stops: market sells walk the bid book from the best bid down. No book = no order.
@@ -610,7 +662,8 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - App: leap_ui/lib. Client API: leap_ui/lib/api.dart. Sell ticket: leap_ui/lib/exit_ticket.dart.
   Navigation and profile menu: leap_ui/lib/app_shell.dart, leap_ui/lib/profile_menu.dart.
   Android: leap_ui/android/app/src/main (AndroidManifest.xml label; res/mipmap-* icons).
-- Scripts: scripts/ (live_check.py, recorder_check.py, feed_gap_report.py, session_watch.py).
+- Scripts: scripts/ (live_check.py, recorder_check.py, feed_gap_report.py, session_watch.py,
+  refresh_instrument_master.py — the monthly master refresh, migrate_copy_check.py — migration rehearsal on a DB copy).
 - Data: data/paper.db (trades), data/eod.db (official closes), data/recordings (feed frames),
   data/backup (backups taken before migrations and repairs).
 - Screenshots: Screenshots/ (Dhan and Upstox references; logo_candidate_v2.png is the app icon source).

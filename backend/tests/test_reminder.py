@@ -58,7 +58,7 @@ def test_saturday_and_a_holiday_are_silent(scheduler, tmp_path):
 
 
 def test_a_year_without_a_calendar_skips_instead_of_raising(scheduler, tmp_path):
-    res = scheduler.run_once(ist("2027-01-04", 15, 20))
+    res = scheduler.run_once(ist("2028-01-04", 15, 20))
     assert "no holiday calendar" in res["skipped"]
     assert _events(tmp_path / "paper.db") == []
 

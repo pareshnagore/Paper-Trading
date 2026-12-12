@@ -4,101 +4,88 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ---
 
-## Paper-trading session, 10 Dec 2026 (Chat 17: the portfolio screen 500, and four screen fixes)
+## Paper-trading session, 9-12 Dec 2026 (Chat 16: trailing stop, the portfolio-screen 500, four screen fixes, BE search, instrument-master refresh, 2027 calendar)
 
-**Asked for:** the app showed no portfolio and no positions; then four enhancements; then why a symbol was not
-searchable (answer: the master had it, in the BE series, and the search kept only EQ).
+**Asked for:** 9 Dec — "only major development remaining is trailing stop loss, shall we go with it now?"; 10 Dec —
+the app showed no portfolio and no positions, then four enhancements, then why a symbol was not searchable;
+11-12 Dec — the monthly instrument-master refresh and the 2027 holiday list.
 
-**Broke and fixed (22:36 IST):** a pending trailing stop carries no trigger price until its fill, and
-`risk._current_stop` still converted that column with `Decimal`, so `/portfolios/{id}/readout` and `/summary`
-answered 500 for every portfolio holding any trade — a trade whose buy had not filled was enough. A stop with no
-price is now reported as one (`stop` and `planned_risk` None, no open risk added); three tests pin it; backend
-430 pass; only `risk.py` changed.
+**Decided (owner, before the code where it mattered):** the trailing gap is in **rupees per share** (no
+percentage form); the high-water mark **carries across the session close**; the **buy sheet may carry a trailing
+bracket** but it must not be active before the buy fills — settled by anchoring to the first fill, not the limit.
+On 10 Dec: the T2T tag is a warning only and the paper rules stay series-blind. On 12 Dec: keep the swapfile;
+deploy the tentative 2027 calendar; live orders remain out of scope.
 
-**Built (deployed 22:58, APK 23:00):**
-- Order sheet: the order's share is now of **total funds (equity)**, not free cash — `Free in <portfolio>: ₹X ·
-  Y% of ₹Z total`, the same base as the 1%/5% risk rules.
-- Alerts show the **symbol** in every list instead of a trade id. `GET /alerts` attaches `symbol` to each row
-  (two batched lookups for all six lists); the app falls back to the instrument key if one is ever missing.
-- Trade log shows dates and sorts newest first: open rows `entered <date>`, closed rows `exited <date>`;
-  All/Open/Closed sort descending on exit date when present, else entry date (undated ideas last).
-- The watchlist tab is remembered for the life of the app process (`kLastWatchIndex`), so leaving the screen and
-  coming back reopens the same list while a cold start still starts at the first one.
-
-**Verified:** backend 431 pass, Flutter 24 pass, `flutter analyze` clean; every alert row carries a symbol; the
-phone's requests after install are all 200.
-
-**BE series (23:15):** the master had the symbol, but in the BE (trade-for-trade) series, and the search kept only
-`instrument_type == "EQ"`. The master now takes EQ + BE, results carry `t2t: true` and the add box tags them
-`T2T`, with the key still resolved from the ISIN. **Decided (owner): tag only** — the paper rules stay
-series-blind, so a same-day exit on a T2T stock is possible here while the exchange would refuse it; the tag is
-the whole mitigation. Recorded, not enforced.
-
-**Master refresh (11 Dec, 08:33):** owner's decision — monthly, the 10th at 08:00 IST.
-`scripts/refresh_instrument_master.py` downloads Upstox's NSE dump, verifies it (≥50k rows, ≥2,000 equity
-symbols, no more than a fifth lost against the current file), swaps atomically and keeps `.prev`;
-`api._master()` reloads on the file's mtime+size so a refresh needs no restart. Cron in `pareshnagore`'s
-crontab, log `~/leap/ops/master_refresh.log`. The first run moved symbols between EQ and BE, which is exactly
-why the job exists: a stale dump silently mislabels a stock instead of erroring. Reload proven live by swapping
-the old file back at the same path. Backend 433 pass.
-
-**Open:** 2027 holiday calendar (owner supplies it); the 15:25 intraday probe stays parked.
-
----
-
-## Paper-trading session, 9 Dec 2026 (Chat 16: trailing stop loss, the last major item)
-
-**Asked for:** "I think only major development remaining is trailing stop loss. Shall we go with it now?"
-
-**Decided (owner, before any code):** the gap is in **rupees per share** (no percentage form); the high-water
-mark **carries across the session close** (a GTC trailing stop resumes the next morning at yesterday's high
-minus the gap); the **buy sheet may carry a trailing bracket**, but it must not be active before the buy fills;
-**build and test only — deploy when the owner says.** The buy-sheet question was settled with the arming rule:
-anchor to the first fill, not to the limit, so a better fill can never place the stop above the market.
-
-**Built:**
+**Trailing stop (built 9 Dec, deployed 07:15:54 IST, phone 07:18):**
 - `TRAILING_GAP` is a fourth stop rule: trigger = highest LTP since armed − gap, checked on every quote like
-  Instant, up only. `trigger_price` keeps holding the live stop, so the fired path, the alerts, the thin-book
-  retry and every screen are unchanged. New columns `trail_gap`, `hwm_price`.
+  Instant, up only. `trigger_price` keeps holding the live stop, so the fired path, alerts, the thin-book retry
+  and every screen are unchanged. New columns `trail_gap`, `hwm_price`.
 - The high is stored on the order, so a restart and the session close do not reset the trail. No audit row per
   trail move (a fast market would flood it); the fired `SL_TRIGGERED` row records the final high and gap.
-- Validation skips the "first stop below average cost" rule for a derived trigger, refuses without a live price
-  to anchor to, and refuses a gap at or above the anchor.
-- Edits: a new gap moves the same stop from the stored high, a quantity-only edit keeps the gap, a smaller gap
-  that would fire at once is refused, and switching rule clears the gap and the high.
+- Validation skips "first stop below average cost" for a derived trigger, refuses without a live price to anchor
+  to, and refuses a gap at or above the anchor. Edits re-derive from the stored high, keep the gap on a
+  quantity-only edit, refuse a gap that would fire at once, and clear gap and high when the rule changes.
 - Buy sheet: a trailing bracket is a `pending_stops` row with a gap and no trigger; `apply_snapshot` passes the
-  arming fill price, and the stop opens at `fill − gap`.
-- Migration `store._migrate_trailing_stops` rebuilds `orders` and `pending_stops` (widen the stop-kind CHECK,
-  add the columns) the safe way — create `_new`, copy, drop, rename the new table in — then recreates the
-  indexes and checks the foreign keys.
-- App: Trail chip on the sell sheet with a gap field, `Trail 10 @ 1440` on the stop chip, `Stop ₹… · Trail ₹…`
-  on the orders list, "Trailing gap" in the order sheet's protection dialog, and a fixed/trailing switch on the
-  buy sheet's stop field. The risk line reads a gap as the per-share risk.
+  arming fill price and the stop opens at `fill − gap`.
+- Migration `store._migrate_trailing_stops` rebuilds `orders` and `pending_stops` the safe way (create `_new`,
+  copy, drop, rename the new table in), recreates the indexes and checks foreign keys.
+- App: Trail chip with a gap field, `Trail 10 @ 1440` on the stop chip, `Stop ₹… · Trail ₹…` in Orders,
+  "Trailing gap" in the protection dialog, fixed/trailing switch on the buy sheet, risk line reads the gap.
+- Deploy: five files proved identical to the deployed commit, installed as `.new` with a compile step, the
+  migration dry-run on a consistent copy of the live database first, then `systemctl restart leap`. Live backup
+  `data/backup/paper-before-trailing-20261209-0715.db`; replaced files kept as `<file>.pre-trailing-20261209`.
+  The migration rehearsal script is `scripts/migrate_copy_check.py` (rows identical, CHECKs widened, FKs clean).
 
-**Verified:** backend 427 pass (25 new in `tests/test_trailing_stop.py`), Flutter 24 pass, `flutter analyze`
-clean. The migration was also rehearsed on a copy of the real `data/paper.db` with
-`scripts/migrate_copy_check.py`: all 21 orders, 1 pending stop, 28 executions and 12 trades intact, both CHECKs
-widened, `foreign_key_check` empty, indexes rebuilt, and a trailing stop set and trailed on a live position.
+**The whole portfolio screen went blank (fixed and deployed 10 Dec, 22:36 IST):** a pending trailing stop carries
+no trigger price until its fill, and `risk._current_stop` still converted that column to `Decimal` — so
+`/portfolios/{id}/readout` and `/summary` answered 500 for every portfolio holding any trade. A trade whose buy
+had not filled yet, carrying a trailing bracket, was enough. The readout now reports a stop with no price as
+exactly that (`stop` and `planned_risk` None, no open risk added). Lesson: a nullable column added for a new rule
+must be audited at every read site, and a text-to-Decimal conversion is the usual crash point.
 
-**Deployed 9 Dec, 07:15:54 IST** (before the 09:15 open) and installed on the phone at 07:18. The five changed
-backend files were first proved identical to the deployed commit, installed as `.new` with a compile step and
-moved in, and the migration was dry-run on a consistent copy of the live database before `systemctl restart
-leap`. Live database backup: `data/backup/paper-before-trailing-20261209-0715.db`; replaced files kept as
-`<file>.pre-trailing-20261209`. Verified afterwards: CHECKs widened, `trail_gap`/`hwm_price` on the live
-`orders`, `foreign_key_check` empty, `uq_one_active_sl` present, row counts unchanged, `/orders` serving the new
-fields, alerts empty, feed runner up, the 15:20 reminder re-armed for today, and the phone reaching the API
-within seconds of install.
+**Four screen fixes (deployed 10 Dec, 22:58, phone 23:00):**
+- The order sheet's share of the portfolio is measured against **total funds (equity: cash plus marked
+  positions)**, the same base as the 1%/5% risk rules — against free cash one order read as a huge "used" slice.
+- `GET /alerts` attaches `symbol` to every row of all six lists (two batched lookups), so the screen shows
+  symbols instead of trade ids; the app falls back to the instrument key.
+- The trade log shows dates and sorts newest first: open rows `entered <date>`, closed rows `exited <date>`;
+  All/Open/Closed sort descending on exit date when present, else entry date (undated ideas last).
+- The watchlist tab survives leaving the screen (process-level `kLastWatchIndex`); a cold start still opens the
+  first list, because the shell rebuilds the page on every tab change.
 
-**Fixed 10 Dec (deployed 22:36 IST): the portfolio screen went blank.** A pending trailing stop carries no
-trigger price until its fill, and `risk._current_stop` still converted that column to `Decimal` — so
-`/portfolios/{id}/readout` and `/summary` answered 500 for every portfolio holding any trade, and the app showed
-no cards and no positions. A trade whose buy had not filled yet, carrying a trailing bracket, was enough. The
-readout now reports a stop with no price as exactly that (`stop` and `planned_risk` None, no open risk added);
-three tests pin it, backend 430 pass, only `risk.py` changed on the VM.
+**BE (trade-for-trade) symbols are searchable (10-11 Dec):** the master had a symbol in the BE series and the
+search kept only `instrument_type == "EQ"`, so the add box said "no NSE equity matches". The master now reads
+EQ + BE, results carry `t2t: true`, the add box tags them `T2T`, and the key is still resolved from the ISIN.
+Owner's decision: tag only, no rule change.
 
-**Open:** the live database has no open positions, so nothing was trailed for real yet — the first live trailing
-stop is the owner's to place, and the live-market checklist (a fill, a stop firing, a trigger) is still unrun.
-The 2027 holiday calendar and the per-window intraday probe at 15:25 remain open from chat 15.
+**Instrument master refresh (built and run 11 Dec):** `scripts/refresh_instrument_master.py` downloads Upstox's
+`NSE.json.gz`, verifies it (≥50k rows, ≥2,000 equity symbols, no more than a fifth lost against the current
+file), swaps atomically and keeps `.prev`; any failure is a no-op that exits 1. `api._master()` reloads on the
+file's mtime+size, so a refresh needs no restart — proven live by swapping the old file back at the same path.
+Cron `0 8 10 * *` in `pareshnagore`'s crontab (10th, 08:00 IST, pre-market), log `~/leap/ops/master_refresh.log`.
+The first run moved symbols in both directions between EQ and BE, which is exactly why the job exists: a stale
+dump silently mislabels a stock instead of erroring.
+
+**Swapfile review (12 Dec):** 3,340 memlog samples over 11 days — swap took 3.30 GB out / 2.02 GB in, but the
+measured cost to the app was nil: `/portfolios/{id}/readout` 353 ms with 160 MB of API pages in swap vs 342 ms
+after they came home, everything else 4-5 ms either way, and 0.01% of time in memory stalls over 8 days. The
+resident need is ~65 MB, so the pages in swap were cold, not working set. Owner's decision: keep the swapfile as
+a spike buffer; `vm.swappiness` stays at 10.
+
+**2027 holiday calendar (12 Dec):** no NSE circular exists yet, so `market_hours.py` gained
+`HOLIDAYS_2027_TENTATIVE` — ten weekday closures built from published tentative lists, cross-checked against four
+other sources. The source article omitted Dr Ambedkar Jayanti (14 Apr, Wednesday), which every other list and
+NSE's own 2026 calendar carry; Holi is flagged (22 vs 23 Mar, 22 taken because NSE used the Holika Dahan day in
+2026). Weekend dates need no entry. Deployed so the year does not start calendar-less, which would make
+`is_trading_day` raise and silently skip the feed, the 15:20 reminder and EOD.
+
+**Verified:** backend **436 pass** (trailing-stop suite, alert symbols, BE search and flagging, master reload,
+three 2027 calendar cases), Flutter 24 pass, `flutter analyze` clean. Files deployed in this chat: five on 9 Dec,
+`risk.py` on 10 Dec, `api.py` on 10 and 11 Dec, `market_hours.py` on 12 Dec. Backups sit beside each on the VM.
+
+**Open:** a `TRAILING_GAP` stop has never fired against the live feed, and a `WAITING_TRIGGER` buy has never
+converted live (both unit-tested). The 2027 list is tentative until the NSE circular appears, then diff and
+adjust. Recording cap check after 25 Dec. The 15:25 intraday probe stays parked.
 
 ---
 

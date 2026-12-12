@@ -7,7 +7,10 @@ a holiday missing from this list is caught by the feed status, not by this modul
 
 Sources (2026 list, cross-checked): profitmart.in and insightpier.com, both
 citing NSE circulars. NSE's own table did not load during research.
-Re-verify against NSE circulars each December.
+The 2027 set is tentative: no NSE circular exists yet, so it is built from
+published tentative lists (see the comment above it). Re-verify against NSE
+circulars each December, and replace the tentative year as soon as the
+official list appears.
 """
 
 from __future__ import annotations
@@ -40,7 +43,35 @@ HOLIDAYS_2026: frozenset[date] = frozenset({
     date(2026, 12, 25),  # Christmas
 })
 
-HOLIDAYS = {2026: HOLIDAYS_2026}
+# 2027 is TENTATIVE. NSE has not published its 2027 circular yet (checked 12 Dec 2026);
+# this is built from published tentative lists: the source article
+# (choiceindia.com, stock-market-holidays-2027) cross-checked against eqmint, pocketful,
+# smarteduguide and myalgoai. They agree on every date here except the two marked below.
+# Replace with the official list when the circular appears, and diff it against this set.
+#
+# Why it matters: a year with no calendar makes is_trading_day raise, so the feed, the
+# 15:20 reminder and the EOD scheduler all skip the day. A wrong holiday costs one lost
+# trading day; a missing one leaves the app running against a closed exchange.
+HOLIDAYS_2027_TENTATIVE: frozenset[date] = frozenset({
+    date(2027, 1, 26),   # Republic Day (Tuesday) - certain
+    date(2027, 3, 10),   # Id-ul-Fitr (Wednesday) - moon sighting, may shift by a day
+    date(2027, 3, 22),   # Holi (Monday) - UNCERTAIN: some lists say 23 Mar; 2026 precedent
+                         # was the Holika Dahan day, which is 22 Mar here
+    date(2027, 3, 26),   # Good Friday (Friday) - certain
+    date(2027, 4, 14),   # Dr. Ambedkar Jayanti (Wednesday) - absent from one list, present
+                         # in every other and in NSE's own 2026 calendar
+    date(2027, 4, 15),   # Shri Ram Navami (Thursday)
+    date(2027, 4, 19),   # Shri Mahavir Jayanti (Monday)
+    date(2027, 5, 17),   # Bakri Id (Monday) - moon sighting
+    date(2027, 6, 16),   # Muharram (Wednesday) - moon sighting
+    date(2027, 10, 29),  # Diwali Laxmi Pujan (Friday) - a Muhurat session is possible and is
+                         # not modelled, as in 2026
+})
+# Every other 2027 occasion falls on a weekend and so needs no entry: Maha Shivaratri 6 Mar,
+# Maharashtra Day 1 May, Independence Day 15 Aug, Ganesh Chaturthi 4 Sep, Gandhi Jayanti 2 Oct,
+# Dussehra 9 Oct, Diwali Balipratipada 30 Oct, Guru Nanak Jayanti 14 Nov, Christmas 25 Dec.
+
+HOLIDAYS = {2026: HOLIDAYS_2026, 2027: HOLIDAYS_2027_TENTATIVE}
 
 
 def _to_ist(dt: datetime) -> datetime:

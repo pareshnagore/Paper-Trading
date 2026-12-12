@@ -34,7 +34,26 @@ def test_muhurat_sunday_is_not_regular_session():
 
 def test_unknown_year_fails_closed():
     with pytest.raises(ValueError):
-        mh.is_trading_day(date(2027, 1, 4))
+        mh.is_trading_day(date(2028, 1, 4))
+
+
+def test_2027_calendar_is_loaded_and_blocks_the_known_holidays():
+    """A missing year would make every 2027 day raise, so the year must be present."""
+    assert not mh.is_trading_day(date(2027, 1, 26))    # Republic Day, Tuesday
+    assert not mh.is_trading_day(date(2027, 4, 14))    # Ambedkar Jayanti, Wednesday
+    assert not mh.is_trading_day(date(2027, 10, 29))   # Diwali, Friday
+
+
+def test_2027_neighbouring_days_still_trade():
+    assert mh.is_trading_day(date(2027, 1, 25))        # Monday
+    assert mh.is_trading_day(date(2027, 1, 27))        # Wednesday
+    assert mh.is_trading_day(date(2027, 4, 16))        # Friday after Ram Navami
+
+
+def test_2027_next_open_walks_over_two_consecutive_holidays():
+    # Ambedkar Jayanti (Wed 14) then Ram Navami (Thu 15): the next open is Friday 16.
+    nxt = mh.next_open(dt(2027, 4, 13, 16, 0))
+    assert nxt == dt(2027, 4, 16, 9, 15)
 
 
 @pytest.mark.parametrize("when, expected", [
