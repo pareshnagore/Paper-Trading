@@ -70,7 +70,7 @@ class PushService {
   }
 
   Future<void> _initLocalNotifications() async {
-    const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const android = AndroidInitializationSettings('ic_notification');
     await _local.initialize(
         settings: const InitializationSettings(android: android),
         onDidReceiveNotificationResponse: (_) => openAlerts());
@@ -95,6 +95,7 @@ class PushService {
         body: body,
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(channelId, channelName,
+              icon: 'ic_notification',
               importance: Importance.high, priority: Priority.high),
         ),
       );

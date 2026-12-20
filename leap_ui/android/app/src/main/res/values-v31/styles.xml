@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and later replace the launch window with the platform splash screen, so the
+         colour and icon have to be declared here as well as in the pre-12 drawable. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">@color/launch_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_mark</item>
+        <!-- No postSplashScreenTheme: that attribute belongs to the androidx splashscreen library,
+             and Flutter's engine dismisses the platform splash itself when the first frame draws. -->
+    </style>
+</resources>

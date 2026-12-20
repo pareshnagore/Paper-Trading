@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- White: the owner asked to see the launch screen light, with the mark inset from the edges.
+         The launch window, the adaptive icon background and the window behind Flutter all use this. -->
+    <color name="launch_background">#FFFFFF</color>
+</resources>
