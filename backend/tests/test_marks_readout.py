@@ -106,6 +106,41 @@ def test_readout_uses_last_trade_as_close_when_feed_is_stale(client):
     assert r["positions"][0]["mark"] == "1410"
 
 
+def test_readout_reports_gross_running_pnl(client):
+    """Running P&L on the open shares: (mark - avg cost) * qty, and the portfolio total."""
+    pid = _held(client)                                   # 10 @ 1400
+    marks = api._State.marks
+    assert marks is not None
+    marks.update(KEY, D("1410"), int(time.time() * 1000))
+    r = client.get(f"/portfolios/{pid}/readout").json()
+    p = r["positions"][0]
+    assert D(p["pnl_gross"]) == D("100")
+    assert D(p["pnl_pct"]) == D("0.71")
+    assert D(r["cost_basis"]) == D("14000")
+    assert D(r["unrealised_gross"]) == D("100")
+
+
+def test_running_pnl_is_gross_only(client):
+    """Charges never enter the running figure, and a loss carries a sign."""
+    pid = _held(client)
+    marks = api._State.marks
+    assert marks is not None
+    marks.update(KEY, D("1390"), int(time.time() * 1000))
+    r = client.get(f"/portfolios/{pid}/readout").json()
+    assert D(r["positions"][0]["pnl_gross"]) == D("-100")
+    assert D(r["unrealised_gross"]) == D("-100")
+    assert D(r["realised_gross"]) == D("0")                # nothing sold
+
+
+def test_running_pnl_is_none_when_unvalued(client):
+    """No mark: no running P&L on the position and none on the portfolio, never a partial sum."""
+    pid = _held(client)
+    r = client.get(f"/portfolios/{pid}/readout").json()
+    assert r["positions"][0]["pnl_gross"] is None
+    assert r["positions"][0]["pnl_pct"] is None
+    assert r["unrealised_gross"] is None
+
+
 def test_readout_unknown_portfolio_404(client):
     assert client.get("/portfolios/pf_nope/readout").status_code == 404
 

@@ -22,6 +22,7 @@ from app.store import sell_legs
 RISK_PCT = Decimal("0.01")          # 1% of equity per trade (default, per portfolio config)
 OPEN_RISK_WARN = Decimal("0.05")    # 5% of equity aggregate open-risk warning threshold
 D0 = Decimal("0")
+CENT = Decimal("0.01")              # rounding unit for money and percentages reported to the app
 
 
 @dataclass(frozen=True)
@@ -106,12 +107,16 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
     charges_by_trade = charge_store.by_trade(conn, portfolio_id)
     charges_total = charge_store.total(conn, portfolio_id)
     market_value = D0
+    cost_basis = D0
     open_risk = D0
     realised = D0
     realised_net = D0
     charges_open = D0
     charges_pending = D0
     unvalued = []
+    # Running gross P&L needs a mark and a cost for every open position. One missing and the
+    # portfolio total is None, never a partial sum that reads as complete.
+    cost_missing = False
     positions = []
     for tid, key, symbol, gross in trades:
         tchg = charges_by_trade.get(tid, D0)
@@ -127,6 +132,18 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
         # the exit will still cost instead of leaving it implied.
         charges_pending += charge_engine.pending_for_open_trade(charge_store.executions(conn, tid))
         mark = marks.get(key)
+        pnl_gross = None
+        pnl_pct = None
+        if r.avg_cost is None:
+            cost_missing = True
+        else:
+            cost = r.avg_cost * r.qty
+            cost_basis += cost
+            if mark is not None:
+                # Gross running P&L on the shares still held: no charges, no realised part.
+                pnl_gross = (mark - r.avg_cost) * r.qty
+                if cost > D0:
+                    pnl_pct = (pnl_gross / cost) * 100
         if mark is None:
             unvalued.append(tid)
         else:
@@ -137,7 +154,11 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
                           "avg_cost": None if r.avg_cost is None else str(r.avg_cost),
                           "stop": None if r.stop is None else str(r.stop),
                           "planned_risk": None if r.planned_risk is None else str(r.planned_risk),
-                          "mark": None if mark is None else str(mark)})
+                          "mark": None if mark is None else str(mark),
+                          "pnl_gross": None if pnl_gross is None else
+                          str(pnl_gross.quantize(CENT, rounding=ROUND_HALF_UP)),
+                          "pnl_pct": None if pnl_pct is None else
+                          str(pnl_pct.quantize(CENT, rounding=ROUND_HALF_UP))})
     equity = cash + market_value
     warn = equity > D0 and open_risk > equity * OPEN_RISK_WARN
     cap_row = conn.execute("SELECT max_positions FROM portfolios WHERE id = ?",
@@ -155,6 +176,11 @@ def portfolio_readout(conn, portfolio_id: str, marks: dict[str, Decimal]) -> dic
         "open_risk_pct": None if equity <= D0 else str((open_risk / equity).quantize(Decimal("0.0001"))),
         "realised_gross": str(realised.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         "realised_net": str(realised_net.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        # Gross running P&L on the open positions: marked value less what they cost. None when a
+        # position has no mark or no average cost, matching unvalued_trades.
+        "cost_basis": str(cost_basis.quantize(CENT, rounding=ROUND_HALF_UP)),
+        "unrealised_gross": None if (unvalued or cost_missing) else
+        str((market_value - cost_basis).quantize(CENT, rounding=ROUND_HALF_UP)),
         "charges_total": str(charges_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         "charges_open": str(charges_open.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         "charges_pending": str(charges_pending.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
