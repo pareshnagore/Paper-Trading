@@ -4,6 +4,67 @@ One entry per Hermes conversation. Newest first. Each entry lists what was built
 
 ---
 
+## Paper-trading session, 13-20 Dec 2026 (Chat 17: candlestick charts from Upstox REST, positions running P&L)
+
+**Asked for:** 13 Dec — "I also would like to see basic charts in app. do research and tell me options", followed by a
+round of questions on chart engines and data sources; 19-20 Dec — "ok. let's build with rest-first. no BQ fallback …
+if token not available then its blank", and running P&L on the positions screen. He also asked, hypothetically, what
+opening the app to other users with their own broker would involve.
+
+**Decided (owner):**
+- Charts read Upstox REST alone: no warehouse fallback, no local candle store, and a blank chart with a reason when
+  the token is missing.
+- Frames are 5m, 15m, **75m** (his correction: it divides the 09:15-15:30 session evenly), daily and weekly; candles
+  are never built from ticks — "so we don't use ticks. that's settled."
+- A native Dart port of Lightweight Charts (`swm_chart`) rather than the TradingView webview.
+- The chart opens from the watchlist symbol, an open position card and a closed trade card; a watchlist row tap stops
+  opening the order sheet, B and S do.
+- Running P&L on open positions shown gross, with per-portfolio totals in the header; Closed groups folded on load
+  showing net.
+- Custom watchlists are not being built: "I am good with 4 watchlists … if I need in future, will tell you".
+- Chart refresh stays at 30 s. The faster mark-driven route was offered, with its costs, and deferred until a live
+  session shows whether 30 s is too slow.
+
+**Research (13-19 Dec, no code):** chart engines compared (fl_chart, candlesticks, syncfusion, trading_view_flutter,
+trading_chart_flutter, swm_chart) and both data sources measured from the VM — the warehouse's partitioned tables
+answer in 590-1,167 ms per 40-710 MB scan, the broker in 165-365 ms for the same windows, and only the broker has the
+running session's bars. Also mapped what a multi-user, bring-your-own-broker version would need (feed licensing,
+per-user tokens, one database per user); no plan to build it.
+
+**Built, backend (deployed 19 Dec 23:29 and 20 Dec 08:30):**
+- `engine/risk.py`: `pnl_gross`, `pnl_pct`, `cost_basis`, `unrealised_gross` — all null without a mark, so an
+  unmarked position is unvalued rather than valued at cost.
+- `feed/upstox_candles.py` (new) behind `GET /candles/{key}`: interval, bars, before, fresh; historical and intraday
+  rows merged by timestamp; per-interval range caps; the IST offset and the live-mark fold in one place. A 20 s
+  in-process cache in front, skipped by `fresh`.
+- The day interval has to read the intraday endpoint as well: the historical endpoint serves finished days only, so
+  the newest daily bar would otherwise be yesterday's. Confirmed by probe before the code was written.
+
+**Built, app (APK 20 Dec 08:34):**
+- Positions: a running-P&L line with the percentage on cost basis, gross totals in the portfolio headers, tap-to-fold
+  groups, the Closed tab grouped by portfolio and folded on load with net totals, and a 15 s re-price timer that runs
+  only while the Open tab is visible. Every field the old closed card showed is kept.
+- Charts: `chart_page.dart` (frames, paging, refresh, empty states) and `price_chart.dart`, the single file that knows
+  the chart package. The engine formats every timestamp as UTC, so bars are shifted by the IST offset on the way in —
+  before that fix a 15:25 bar read 09:55.
+- Paging loads one earlier window per left-edge hit. A frame sized to exactly one screenful made the first render fire
+  that request, so every frame now loads about 1.5 screens.
+- The refresh timer is gated to weekdays 09:15-15:35 IST; before that it polled a closed market all night.
+
+**Verified on the phone (20 Dec, market shut):** five frames draw candles and volume; paging back produced one earlier
+window per edge hit (14 → 8 → 2 Dec) with no burst; axis labels read exchange time; exactly one candle request per
+chart open; the chart's last price matches that symbol's mark on the Positions card; tapping the selected frame logs
+`fresh=true`; no requests at all with the market shut. Earlier in the session, a probe against a past session showed
+the 75-minute bars start at 09:15, since bucket alignment is not in the API docs.
+
+**Left open:** today's daily candle and the forming bar moving are unproven until a live session — implemented and
+unit-tested, not yet seen on a trading day. The recording cap is at 2.9 GB of 3 GB, so its first prune is due.
+
+**Tests at close:** backend 457 pass, Flutter 25 pass, `flutter analyze` clean. Commits `d8ca381` and `97b04a5`
+pushed to `main`.
+
+---
+
 ## Paper-trading session, 9-12 Dec 2026 (Chat 16: trailing stop, the portfolio-screen 500, four screen fixes, BE search, instrument-master refresh, 2027 calendar)
 
 **Asked for:** 9 Dec — "only major development remaining is trailing stop loss, shall we go with it now?"; 10 Dec —

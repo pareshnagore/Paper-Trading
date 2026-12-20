@@ -1,17 +1,19 @@
 # Paper-trading app ("Sulfur"): status
 
-Updated 12 Dec 2026, 22:30 IST (Chat 16). Source of truth for the project. Older notes are in
+Updated 20 Dec 2026, 08:55 IST (Chat 17). Source of truth for the project. Older notes are in
 STATUS.bak-*.md files; do not work from them.
 
 ## Read first
-- **Live now:** the VM runs the code deployed on 9-12 Dec — trailing stop (9 Dec), the readout fix (10 Dec),
-  the four screen fixes and BE search (10-11 Dec), and the 2027 calendar (12 Dec). Files replaced since the
-  9 Dec deploy, each with a backup beside it on the VM: `risk.py` (`risk.py.pre-pending-trail-20261210`,
-  10 Dec), `api.py` (`api.py.pre-alert-symbols-20261210`, `api.py.pre-t2t-20261210`,
-  `api.py.pre-master-reload-20261211`), `market_hours.py` (12 Dec), and the five files of the trailing deploy
-  (`*.pre-trailing-20261209`). The phone has the 10 Dec APK (23:00). Journal is clean: no 5xx since
-  11 Dec 09:00; EOD saved 33 instruments on 10 Dec and 37 on 11 Dec; the 15:20 reminder fired on 11 Dec and is
-  next due Mon 14 Dec.
+- **Live now (as of 20 Dec 2026, 08:55 IST):** the VM runs the 9-12 Dec work plus 19-20 Dec — the readout's
+  gross-P&L fields (`risk.py`, 19 Dec 23:29) and the candles endpoint (`api.py` and the new
+  `feed/upstox_candles.py`, 20 Dec 08:30). Replaced files keep a backup beside them on the VM: `risk.py`
+  (`risk.py.pre-pending-trail-20261210` 10 Dec, `risk.py.bak-mtm-20261219`), `api.py`
+  (`api.py.pre-alert-symbols-20261210`, `api.py.pre-t2t-20261210`, `api.py.pre-master-reload-20261211`),
+  `market_hours.py` (12 Dec) and the five trailing files (`*.pre-trailing-20261209`). **The 20 Dec copies of
+  `api.py` and `upstox_candles.py` have no `.pre-` backup on the VM**; their predecessors are in git
+  (`28f017d`). The phone has the APK built 20 Dec 08:34. Journal: `leap` active, no 5xx in the retained window
+  (the journal starts 19 Dec 14:30 IST, so that is the window this claim covers). EOD ran every session 14-18 Dec
+  (34-39 instruments); the 15:20 reminder fired on each of those days. Recordings 2.9 GB of the 3 GB cap.
 - **Deployed 9 Dec 07:15:54 IST:** the trailing stop (`TRAILING_GAP`, commit `c8b8f37`). The five backend files
   were checksum-matched to the commit before shipping (`*.pre-trailing-20261209` kept beside each), the migration
   was dry-run on a consistent copy of the live database first, then the restart ran it for real. Backup:
@@ -34,8 +36,8 @@ STATUS.bak-*.md files; do not work from them.
   (495 names mapped to NSE_EQ), loaded in batches of 250. Saved list at `~/algo/data/reference/`. Original job kept
   as `~/algo/ingestion/minute_ohlc_job_v1.py`. Coverage on 3 Dec: 495 of 495 returned candles. Details: progress.md, 3 Dec.
 - **PC backend is not used and not running.** One writer per database: the VM only.
-- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 10 Dec 23:00 IST (the
-  four screen fixes; every earlier feature included). Phone Tailscale must be on to reach the VM.
+- **Phone** (SM-E346B): APK built with `LEAP_API=http://100.80.104.20:8000`, installed 20 Dec 08:34 IST
+  (charts, positions running P&L; every earlier feature included). Phone Tailscale must be on to reach the VM.
 - **Upstox token:** read from algo's token file (`~/algo/auth/upstox_access_token.json`, refreshed by
   algo's 05:50 cron) by a watcher every 60 s. A Session-tab paste also works, but the file overwrites it
   within 60 s. Use one source only.
@@ -57,13 +59,12 @@ STATUS.bak-*.md files; do not work from them.
   90,056 rows, 2,959 → 2,983 equity symbols, moves in both directions between EQ and BE, 33 new and 9 dropped
   symbols. Series moves are the point: an EQ↔BE change silently mislabels a stock, which is what hid one from
   the add box.
-- **Not verified yet:** recording cap at 3 GB under real load (check after 25 Dec).
+- **Not verified yet:** recording cap at 3 GB under real load (2.9 GB on 20 Dec; check after 25 Dec).
 - **Algo's crontab:** the `*/10` watchdog line (`sudo reboot` after two failed metadata checks) was removed on 4 Dec
   by the owner's decision. Backup: `~/crontab.bak-20261204-pre-watchdog` on the VM.
-- Tests: backend **436 pass** on the PC (12 Dec; the trailing-stop suite of 25, alert symbols, BE search and
-  flagging, the master reload, and three 2027 calendar cases on top of the 402 of 8 Dec). Flutter 24 pass,
-  `flutter analyze` clean. On the VM only the 7 avg-fill tests were run (4 Dec); the full VM suite is
-  not re-run, per the owner.
+- Tests: backend **457 pass** on the PC (20 Dec; 18 candle-endpoint cases and 15 positions-P&L cases on top of
+  the 436 of 12 Dec). Flutter **25 pass**, `flutter analyze` clean. On the VM only the 7 avg-fill tests were run
+  (4 Dec); the full VM suite is not re-run, per the owner.
 - App name is "Sulfur". Package id `in.paresh.leap_ui` stays (installs update in place; a change would
   reset the stored token).
 - Build Flutter from PowerShell, not bash (see Build notes).
@@ -71,6 +72,50 @@ STATUS.bak-*.md files; do not work from them.
   Log: data\backend_api.log. Run tests from `backend/`.
 
 ## Done (built and verified)
+
+### 19-20 Dec 2026: positions running P&L, and candlestick charts (Chat 17)
+
+Positions first (deployed 19 Dec), then the charts the owner asked for on 13 Dec (deployed 20 Dec).
+
+- **The readout carries the money the screen needs** (`engine/risk.py`): each position gains `pnl_gross`
+  ((mark − average cost) × qty, gross of charges) and `pnl_pct` on cost basis; each portfolio gains `cost_basis`
+  and `unrealised_gross`. All four are `null` when the position has no mark, so an unmarked holding counts as
+  unvalued and is never valued at cost.
+- **Positions screen** (`positions_page.dart`): a running-P&L line under the metrics (gross, percentage on cost
+  basis), a gross total in each portfolio header, tap-to-fold groups held in session state, the Closed tab grouped
+  by portfolio, folded on load, with its net total in the header, and a 15 s re-price timer that runs only while
+  the Open tab is visible. Every field the old closed card showed is kept.
+- **Charts** — `GET /candles/{instrument_key}?interval=day|week|5m|15m|75m&bars=N&before=YYYY-MM-DD&fresh=`,
+  backed by the new `feed/upstox_candles.py`. Finished periods come from Upstox's historical candle endpoint and
+  the bar in progress from its intraday endpoint; **the day interval needs that second call as well**, because the
+  historical one serves finished days only, so on a trading day the newest daily bar would otherwise be
+  yesterday's. Rows are merged by timestamp (the intraday copy wins), sorted, cut to `bars`, and the live mark then
+  closes the forming bar — high and low widened, and only when that bar is dated today, so a finished session never
+  moves under the chart. `before` pages backwards; `fresh` skips the 20 s in-process cache for a deliberate
+  refresh. No local candle store and no warehouse: with no token the endpoint answers 401 with a reason and the
+  screen says so.
+- **Upstox range caps live in one table per interval**: 1-15 min one month per request, 16-300 min a quarter, days
+  a decade, weeks unlimited. A bad interval, bar count or date is refused as 422 rather than passed on.
+- **Engine**: `swm_chart` 0.25.0, a native Dart port of TradingView Lightweight Charts (Apache-2.0), confined to
+  one wrapper widget (`price_chart.dart`) so the engine can be replaced by rewriting that file. It formats every
+  timestamp as UTC and offers no option that covers axis, crosshair and price line together, so bars are shifted by
+  the IST offset on the way in and the axis reads exchange time; before that fix a 15:25 bar printed as 09:55.
+- **App wiring**: the chart opens from a watchlist symbol, an open position card and a closed trade card. A
+  watchlist **row** tap no longer opens the order sheet — B and S do — because one gesture cannot mean both.
+- **Refresh**: every frame re-reads its newest window every 30 s, weekdays 09:15-15:35 IST only, then merges the
+  newest bars so a paged-back view keeps its place. Tapping the frame already selected forces a read past the
+  cache. With the market shut the timer is silent.
+- **Offered and deferred (owner, 20 Dec):** driving the forming bar from the feed's own in-memory marks through a
+  memory-only endpoint polled every ~3 s, which would move the bar faster and cut broker calls by about 95%, at the
+  cost of two price sources and a bar whose high/low can miss a spike between samples. Owner's decision: try the
+  30 s behaviour in a live session first.
+- **Verified on the phone, 20 Dec** (a Sunday, market shut): five frames draw candles and volume; paging back gave
+  exactly one earlier window per left-edge hit (14 → 8 → 2 Dec, no burst); the axis reads 12:00 / 13:30 / 15:00 with
+  the last bar at 15:25-15:35; exactly one candle request per chart open; the chart's last price matches that
+  symbol's mark on the Positions card; tapping the selected frame logs `fresh=true`; no requests at all with the
+  market shut. **Not yet seen live:** today's daily candle and the forming bar moving — both need an open session.
+- Tests: backend **457 pass** (18 candle-endpoint cases, 15 positions-P&L cases), Flutter **25 pass**, analyze
+  clean. Commits `d8ca381` (P&L fields) and `97b04a5` (charts), pushed 20 Dec.
 
 ### 11-12 Dec 2026: instrument-master refresh and the 2027 calendar
 
@@ -316,8 +361,9 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
 - **Ledger is new:** capital, fills and the charge breakup with a running balance per portfolio.
 - **Alerts renders every list the API serves**, including open position with no stop, an exit order that
   expired unprotected at 15:30, and an order whose matching failed.
-- **Positions unchanged** (owner's decision): Open and Closed tabs, and the Closed card now shows gross,
-  charges and net instead of a single gross figure.
+- **Positions unchanged** (owner's decision, 6 Dec): Open and Closed tabs, and the Closed card now shows gross,
+  charges and net instead of a single gross figure. Superseded 19 Dec 2026 (running P&L, grouped and foldable
+  sections — see above).
 - **Badge on the profile avatar** with the number of outstanding alert items.
 - Display rule: capital figures are whole rupees with Indian grouping; prices keep two decimals;
   percentages two. Shared helper `lib/format.dart`.
@@ -531,16 +577,19 @@ them. Every rupee figure in the app is net of what Upstox would have taken.
 - Reconnect backoff fix in the feed worker (grows on silent connections; resets only after a frame).
 
 ## Pending: build (v2)
-1. **Custom watchlists (design agreed 6 Dec, not built)** — the only feature left on the list. Lists become rows
-   the user creates in the app; only Momentum, Value, Swing and Volume stay permanent (their portfolios depend on
-   the names). Add a `portfolio_id` to each watchlist row so the order sheet opens on a remembered portfolio (a
-   new list inherits the last one used); the four built-ins point at their own. No rename for now; delete with a
-   confirmation. Symbol search `GET /instruments/search?q=` over the NSE master feeds the add dialog. No new
-   portfolios from the app.
-2. **Nothing else is planned.** The trailing stop (shipped 9 Dec as `TRAILING_GAP` with the gap in rupees per
-   share — a percentage form was not built) and push alerts (deployed 6 Dec, owner confirms notifications arrive
-   on the phone) closed the earlier list. Live order placement is **out of scope** by the owner's standing
-   decision, re-confirmed 12 Dec 2026.
+- **Nothing is planned.** The trailing stop (9 Dec) and push alerts (6 Dec) closed the earlier list, and charts with
+  the positions running P&L shipped 19-20 Dec. Live order placement is **out of scope** by the owner's standing
+  decision, re-confirmed 12 Dec 2026.
+
+## Deferred (owner said later)
+- **Custom watchlists** (design agreed 6 Dec, not built). Lists would become rows the user creates in the app, with
+  only Momentum, Value, Swing and Volume permanent (their portfolios depend on the names); a `portfolio_id` per row
+  so the order sheet opens on a remembered portfolio; no rename, delete with confirmation; symbol search
+  `GET /instruments/search?q=` feeds the add dialog; no new portfolios from the app. Owner, 19 Dec 2026: "I don't
+  want to build custom watchlist now. I am good with 4 watchlists. if I need in future, will tell you to build it."
+  Trigger: the owner asks for it.
+- **Faster chart movement from the feed's marks** (see Done, 19-20 Dec). Trigger: the owner reports that 30 s feels
+  slow in a live session.
 
 ## Accepted v1 gaps (agreed; not scheduled)
 - The last-book cache is in memory: the first exit after a backend restart waits for a fresh book.
@@ -560,7 +609,7 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - Receive-time steps backwards (23 Nov). Not investigated further.
 
 ## Pending: operations
-- Recording cap (3 GB): check after 25 Dec (1.8 GB on 12 Dec).
+- Recording cap (3 GB): check after 25 Dec (2.9 GB on 20 Dec, so the prune is due any session now).
 
 ## Operations notes
 - Algo HTTP handling (5 Dec): both jobs retry 429 and 5xx with backoff (2, 4, 8, 16 s; Retry-After honoured, max 60 s),
@@ -593,6 +642,8 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - APK: PowerShell, `flutter build apk --debug --dart-define=LEAP_API=http://100.80.104.20:8000` (the VM), then
   `adb install -r build\app\outputs\flutter-apk\app-debug.apk`.
 - Background jobs in bash lose PATH (no `tail`, `grep`, `dirname`, `powershell.exe`). Run them in the foreground.
+- `dart format` on an existing file reflows the whole file (80-column wrapping), which turns a small change into a
+  large whitespace diff. Format only new files; edit existing ones with patches.
 - VM backend deploy: back up the live file, copy the changed files to `~/leap/backend`, compile, then
   `sudo systemctl restart leap`. The API binds to `100.80.104.20`, so check with that address, not 127.0.0.1.
 - Start the backend with `terminal(background=true)` and a notify pattern. Never use `&` in the foreground.
@@ -625,6 +676,16 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
   series-blind: a same-day exit on such a stock is possible here while the exchange would allow delivery only
   (owner, 10 Dec 2026 — the tag is the whole mitigation).
 - The 1 GB swapfile stays; `vm.swappiness` stays at 10 (owner, 12 Dec 2026, after the review in Read first).
+- Charts read **Upstox REST only**: no warehouse fallback and no local candle store, and a missing token gives an
+  empty chart with a one-line reason rather than a substitute series (owner, Chat 17: "let's build with rest-first.
+  no BQ fallback … if token not available then its blank").
+- Chart frames are **5m, 15m, 75m, D and W** — 75 minutes rather than 1 hour because it divides the 375-minute
+  session evenly (owner's correction, Chat 17). Candles are never built from ticks ("so we don't use ticks, that's
+  settled").
+- A chart re-reads its newest window every **30 s**; the faster mark-driven route was priced and is deferred until
+  the owner has tried 30 s in a live session (owner, 20 Dec 2026).
+- The chart opens from the watchlist **symbol**, an open position card and a closed trade card. A watchlist row tap
+  does not open the order sheet; B and S do (owner, Chat 17).
 - EOD breach: next-open DAY limit 1% below the trigger, market after 15 min if unfilled.
 - Official close from the EOD store for the EOD stop. Missing close = PENDING, never a substitute.
 - Exits and stops: market sells walk the bid book from the best bid down. No book = no order.
@@ -660,6 +721,8 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
   Price rule: backend/app/feed/prices.py. Schema migrations: backend/app/store/store.py (`_migrate_*`).
   Tests: backend/tests.
 - App: leap_ui/lib. Client API: leap_ui/lib/api.dart. Sell ticket: leap_ui/lib/exit_ticket.dart.
+  Charts: leap_ui/lib/chart_page.dart (the screen) and leap_ui/lib/price_chart.dart (the only file that knows the
+  chart package), backend/app/feed/upstox_candles.py plus `GET /candles/{key}` in api.py.
   Navigation and profile menu: leap_ui/lib/app_shell.dart, leap_ui/lib/profile_menu.dart.
   Android: leap_ui/android/app/src/main (AndroidManifest.xml label; res/mipmap-* icons).
 - Scripts: scripts/ (live_check.py, recorder_check.py, feed_gap_report.py, session_watch.py,
