@@ -1505,7 +1505,7 @@ def candles(instrument_key: str, interval: str = "day", bars: int = 60,
     the candle in progress moves with the price.
 
     No local store and no warehouse: with no token this answers 401 and the chart stays empty,
-    which is the owner's decision (23 Dec 2026) rather than a gap to paper over.
+    which is the owner's decision rather than a gap to paper over.
     """
     if interval not in upstox_candles.INTERVALS:
         raise HTTPException(422, f"interval must be one of {sorted(upstox_candles.INTERVALS)}")
