@@ -14,6 +14,7 @@ Orders are matched only against a depth snapshot supplied through the feed bound
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 import os
 import sqlite3
@@ -34,6 +35,7 @@ from app.feed.marks import MarkBook
 from app.feed import prices as price_service
 from app.feed.recorder import FrameRecorder, prune_recordings
 from app.feed.token_source import read_token_file
+from app.feed import upstox_candles
 from app.feed import upstox_rest
 from app.feed.runner import FeedRunner
 from app.engine import risk as risk_engine
@@ -1470,3 +1472,74 @@ def watchlist_quotes(name: str) -> dict:
                      "price_source": None if p is None else p.source,
                      "price_trade_ms": None if p is None else p.trade_ms})
     return {"watchlist": name, "quotes": rows, "as_of_ms": now}
+
+
+# ---------- chart candles ----------
+
+CANDLES_CACHE_MS = 20_000
+CANDLES_MAX_BARS = 1500
+# Small in-process cache keyed by what was asked for. It exists to stop a frame flip from hitting
+# Upstox twice, not to survive a restart: the REST call is free, the round trip is what costs.
+_candles_cache: dict[tuple, tuple[int, list[dict]]] = {}
+_candles_lock = threading.Lock()
+
+
+def _reset_candles_cache() -> None:
+    """Test helper."""
+    with _candles_lock:
+        _candles_cache.clear()
+
+
+@app.get("/candles/{instrument_key}")
+def candles(instrument_key: str, interval: str = "day", bars: int = 60,
+            before: str | None = None, fresh: bool = False) -> dict:
+    """Candles for the chart, from Upstox REST only.
+
+    `interval` is day, week, 5m, 15m or 75m. `bars` is how many candles to return, newest last.
+    `before` (YYYY-MM-DD) pages backwards: the window ends on that date instead of today.
+    `fresh` skips the short cache, for an owner who tapped refresh and expects the newest bar.
+
+    Completed bars come from the historical candle endpoint; when the window includes today, the
+    running session's bars come from the intraday endpoint, because the historical one has no bars
+    for a session still in progress. The last bar is then folded together with the live mark, so
+    the candle in progress moves with the price.
+
+    No local store and no warehouse: with no token this answers 401 and the chart stays empty,
+    which is the owner's decision (23 Dec 2026) rather than a gap to paper over.
+    """
+    if interval not in upstox_candles.INTERVALS:
+        raise HTTPException(422, f"interval must be one of {sorted(upstox_candles.INTERVALS)}")
+    if bars < 1 or bars > CANDLES_MAX_BARS:
+        raise HTTPException(422, f"bars must be between 1 and {CANDLES_MAX_BARS}")
+    before_date = None
+    if before is not None:
+        try:
+            before_date = dt.date.fromisoformat(before)
+        except ValueError:
+            raise HTTPException(422, "before must be YYYY-MM-DD")
+    token = _State.token
+    if token is None:
+        raise HTTPException(401, "no token: the chart needs today's Upstox token")
+
+    cache_key = (instrument_key, interval, bars, before)
+    now_ms = int(time.time() * 1000)
+    with _candles_lock:
+        hit = None if fresh else _candles_cache.get(cache_key)
+    if hit is not None and now_ms - hit[0] < CANDLES_CACHE_MS:
+        rows = hit[1]
+    else:
+        try:
+            rows = upstox_candles.bars_for(token, instrument_key, interval, bars, before_date)
+        except upstox_candles.UpstoxError as e:
+            raise HTTPException(e.status or 502, e.reason)
+        with _candles_lock:
+            _candles_cache[cache_key] = (now_ms, rows)
+            for stale in [k for k, v in _candles_cache.items() if now_ms - v[0] > 4 * CANDLES_CACHE_MS]:
+                _candles_cache.pop(stale, None)
+
+    book = _State.marks
+    mark = book.latest(instrument_key) if book is not None else None
+    shown = upstox_candles.apply_live(rows, None if mark is None else mark[0])
+    return {"instrument_key": instrument_key, "interval": interval,
+            "bars": shown, "live_from_mark": bool(shown is not rows),
+            "source": "upstox-rest", "as_of_ms": now_ms}

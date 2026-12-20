@@ -219,6 +219,18 @@ class Api {
       Map<String, dynamic>.from(
           await _get('/ledger', {'portfolio_id': portfolioId, 'limit': '$limit'}));
 
+  /// Candles from Upstox REST. [before] pages backwards: the window ends on that date.
+  Future<Map<String, dynamic>> candles(String instrumentKey,
+          {String interval = 'day', int bars = 60,
+          String? before, bool fresh = false}) async =>
+      Map<String, dynamic>.from(await _get(
+          '/candles/${Uri.encodeComponent(instrumentKey)}', {
+        'interval': interval,
+        'bars': '$bars',
+        'before': ?before,
+        if (fresh) 'fresh': 'true',
+      }));
+
   Future<List<Map<String, dynamic>>> trades(String portfolioId) async =>
       _list(await _get('/trades', {'portfolio_id': portfolioId}));
 

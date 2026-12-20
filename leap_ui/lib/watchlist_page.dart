@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'chart_page.dart';
 import 'format.dart';
 import 'order_sheet.dart';
 import 'theme.dart';
@@ -84,6 +85,17 @@ class _WatchlistPageState extends State<WatchlistPage> with SingleTickerProvider
               portfolio: _current,
             )));
     _refresh();
+  }
+
+  /// The chart opens from the symbol itself: a tap on the row stays a no-op so the trade sheet
+  /// is only ever opened deliberately, from B or S.
+  Future<void> _openChart(String symbol, String instrumentKey) async {
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ChartPage(
+              api: widget.api,
+              instrumentKey: instrumentKey,
+              symbol: symbol,
+            )));
   }
 
   Future<void> _addSymbol() async {
@@ -203,7 +215,7 @@ class _WatchlistPageState extends State<WatchlistPage> with SingleTickerProvider
                         row: r,
                         accent: color,
                         reordering: _reordering,
-                        onTap: _reordering ? null : () => _openTrade(sym),
+                        onChart: () => _openChart(sym, r['instrument_key'] as String),
                         onBuy: () => _openTrade(sym, side: 'BUY'),
                         onSell: () => _openTrade(sym, side: 'SELL'),
                         onRemove: () => _remove(sym),
@@ -252,7 +264,7 @@ class _SymbolCard extends StatelessWidget {
     required this.row,
     required this.accent,
     required this.reordering,
-    required this.onTap,
+    required this.onChart,
     required this.onBuy,
     required this.onSell,
     required this.onRemove,
@@ -262,7 +274,7 @@ class _SymbolCard extends StatelessWidget {
   final Map<String, dynamic> row;
   final Color accent;
   final bool reordering;
-  final VoidCallback? onTap;
+  final VoidCallback onChart;
   final VoidCallback onBuy;
   final VoidCallback onSell;
   final VoidCallback onRemove;
@@ -285,7 +297,6 @@ class _SymbolCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: onTap,
         onLongPress: reordering ? null : onRemove,
         child: IntrinsicHeight(
           child: Row(
@@ -300,7 +311,20 @@ class _SymbolCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(sym, style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                          InkWell(
+                            onTap: reordering ? null : onChart,
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+                              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                Text(sym,
+                                    style: tt.titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w700)),
+                                const SizedBox(width: 4),
+                                Icon(Icons.show_chart, size: 14, color: scheme.outline),
+                              ]),
+                            ),
+                          ),
                           const SizedBox(height: 2),
                           Text(
                             'NSE · equity',
