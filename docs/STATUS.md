@@ -11,7 +11,7 @@ STATUS.bak-*.md files; do not work from them.
   (`api.py.pre-alert-symbols-20261210`, `api.py.pre-t2t-20261210`, `api.py.pre-master-reload-20261211`),
   `market_hours.py` (12 Dec) and the five trailing files (`*.pre-trailing-20261209`). **The 20 Dec copies of
   `api.py` and `upstox_candles.py` have no `.pre-` backup on the VM**; their predecessors are in git
-  (`28f017d`). The phone has the APK built 20 Dec 08:34. Journal: `leap` active, no 5xx in the retained window
+  (`28f017d`). The phone has the APK built 20 Dec 14:53 (branding and the watchlist header). Journal: `leap` active, no 5xx in the retained window
   (the journal starts 19 Dec 14:30 IST, so that is the window this claim covers). EOD ran every session 14-18 Dec
   (34-39 instruments); the 15:20 reminder fired on each of those days. Recordings 2.9 GB of the 3 GB cap.
 - **Deployed 9 Dec 07:15:54 IST:** the trailing stop (`TRAILING_GAP`, commit `c8b8f37`). The five backend files
@@ -114,6 +114,27 @@ Positions first (deployed 19 Dec), then the charts the owner asked for on 13 Dec
   the last bar at 15:25-15:35; exactly one candle request per chart open; the chart's last price matches that
   symbol's mark on the Positions card; tapping the selected frame logs `fresh=true`; no requests at all with the
   market shut. **Not yet seen live:** today's daily candle and the forming bar moving — both need an open session.
+- **Branding (20 Dec)**: the launcher icon, the launch screen and the notification icon now come from the owner's
+  own transparent artwork (a neon double-diamond), not from the old flat PNG with a grey square baked in. Source is
+  `Screenshots/google-gemini-nano-banana-3-generated.png`, which is **gitignored**, so the generated resources are
+  the only copies inside the repo — keep the source file with the project.
+  - the mark is cropped to its alpha bounds and only ever scaled proportionally; the artwork's soft glow is
+    semi-transparent, which is why the same file looks identical on any background
+  - **adaptive icon** (`mipmap-anydpi-v26/`): background layer `@color/launch_background`, foreground the mark at
+    57% of the 108 dp canvas in five densities. 54% looked small beside TradingView and Binance on the drawer;
+    70% ran the diamond's tips into the tile edge on a squircle launcher. 57% is the settled value
+  - **launch screen**: `values-v31` declares `windowSplashScreenBackground` = `#FFFFFF` plus
+    `@drawable/splash_mark` (mark at 46%), the pre-12 window drawable paints the same colour with the same bitmap,
+    and `NormalTheme` uses that colour too so nothing flashes between the splash and the first Flutter frame
+  - **notification icon**: Android needs a monochrome silhouette, and the artwork cannot serve as one (it is a
+    two-tone render; thresholded it is a white blob at 24 dp). `ic_notification.png` is a drawn double-diamond
+    outline, wired into `push.dart` via `AndroidInitializationSettings` and `AndroidNotificationDetails.icon`.
+    Before this the notifications fell back to the launcher art
+  - the app's UI accent was **left on teal**: the owner declined switching it to the logo's blue, so icon and UI
+    differ in hue by design
+- **Watchlist header (20 Dec)**: the reorder and add buttons went from 48 dp to 32 dp (20 dp glyphs, no padding
+  between them) so the four watchlist names get that width. 32 dp is the tap-target floor; squeezing further means
+  moving the two buttons out of the row, not shrinking them again
 - Tests: backend **457 pass** (18 candle-endpoint cases, 15 positions-P&L cases), Flutter **25 pass**, analyze
   clean. Commits `d8ca381` (P&L fields) and `97b04a5` (charts), pushed 20 Dec.
 
@@ -644,6 +665,16 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
 - Background jobs in bash lose PATH (no `tail`, `grep`, `dirname`, `powershell.exe`). Run them in the foreground.
 - `dart format` on an existing file reflows the whole file (80-column wrapping), which turns a small change into a
   large whitespace diff. Format only new files; edit existing ones with patches.
+- An adaptive icon masks whatever sits in the 108 dp box, so a diamond-shaped mark must stay near 57% of the canvas
+  or its tips are clipped by round masks; a mark that fills the tile like other apps' icons will lose corners on a
+  Pixel-style launcher and look right only on a squircle one. Check the drawer next to real icons before settling.
+- Android 12+ ignores `android:windowBackground` for the launch screen: the colour has to be declared again in
+  `values-v31/styles.xml` as `windowSplashScreenBackground`, with `windowSplashScreenAnimatedIcon` pointing at a
+  drawable. `android:postSplashScreenTheme` is **not** a platform attribute (it belongs to the androidx
+  splashscreen library) and fails resource linking; Flutter's engine dismisses the platform splash itself.
+- A status-bar notification icon must be a flat silhouette. A rendered or two-tone logo becomes a blob at 24 dp, so
+  draw a matching one-colour mark instead and wire it in both `AndroidInitializationSettings` and
+  `AndroidNotificationDetails.icon`.
 - VM backend deploy: back up the live file, copy the changed files to `~/leap/backend`, compile, then
   `sudo systemctl restart leap`. The API binds to `100.80.104.20`, so check with that address, not 127.0.0.1.
 - Start the backend with `terminal(background=true)` and a notify pattern. Never use `&` in the foreground.
@@ -686,6 +717,8 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
   the owner has tried 30 s in a live session (owner, 20 Dec 2026).
 - The chart opens from the watchlist **symbol**, an open position card and a closed trade card. A watchlist row tap
   does not open the order sheet; B and S do (owner, Chat 17).
+- The icon and launch screen sit on **white** with the mark inset, and the app's **UI accent stays teal** — the owner
+  asked for the light field and declined re-seeding the theme to the logo's blue (Chat 17, 20 Dec 2026).
 - EOD breach: next-open DAY limit 1% below the trigger, market after 15 min if unfilled.
 - Official close from the EOD store for the EOD stop. Missing close = PENDING, never a substitute.
 - Exits and stops: market sells walk the bid book from the best bid down. No book = no order.
@@ -722,7 +755,9 @@ Closed by the owner (27 Nov and 4 Dec 2026). Not to be worked on unless the owne
   Tests: backend/tests.
 - App: leap_ui/lib. Client API: leap_ui/lib/api.dart. Sell ticket: leap_ui/lib/exit_ticket.dart.
   Charts: leap_ui/lib/chart_page.dart (the screen) and leap_ui/lib/price_chart.dart (the only file that knows the
-  chart package), backend/app/feed/upstox_candles.py plus `GET /candles/{key}` in api.py.
+  chart package), backend/app/feed/upstox_candles.py plus `GET /candles/{key}` in api.py. Brand assets:
+  leap_ui/android/app/src/main/res (mipmaps, `mipmap-anydpi-v26/`, `drawable-nodpi/splash_mark.png`,
+  `values/colors.xml`, `values-v31/styles.xml`); the source artwork stays in the gitignored `Screenshots/`.
   Navigation and profile menu: leap_ui/lib/app_shell.dart, leap_ui/lib/profile_menu.dart.
   Android: leap_ui/android/app/src/main (AndroidManifest.xml label; res/mipmap-* icons).
 - Scripts: scripts/ (live_check.py, recorder_check.py, feed_gap_report.py, session_watch.py,

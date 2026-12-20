@@ -60,8 +60,24 @@ the 75-minute bars start at 09:15, since bucket alignment is not in the API docs
 **Left open:** today's daily candle and the forming bar moving are unproven until a live session — implemented and
 unit-tested, not yet seen on a trading day. The recording cap is at 2.9 GB of 3 GB, so its first prune is due.
 
-**Tests at close:** backend 457 pass, Flutter 25 pass, `flutter analyze` clean. Commits `d8ca381` and `97b04a5`
-pushed to `main`.
+**Branding and a header fix (20 Dec, same session):**
+- The owner supplied the logo with its background removed. Everything the app shows is now generated from that one
+  file: launcher mipmaps at five densities, an adaptive icon, the Android 12+ splash and a notification icon. The
+  source sits in the gitignored `Screenshots/`, so the generated resources in `android/app/src/main/res` are the
+  only copies in the repo.
+- Mark sizing was settled by looking at the real drawer, not by maths alone: 54% read small beside TradingView and
+  Binance, 70% put the diamond's tips on the squircle edge. 57% is what shipped, with 46% on the splash.
+- The launch screen went white at the owner's request (black was tried first and rejected). Colour is declared three
+  times - the pre-12 window drawable, `values-v31`, and `NormalTheme` - or there is a flash between splash and the
+  first Flutter frame. `android:postSplashScreenTheme` is not a platform attribute and fails resource linking.
+- The notification icon cannot be cut from the artwork: thresholded, a two-tone render becomes a white blob at
+  24 dp. It is a drawn double-diamond outline, wired into `push.dart`, which until now fell back to the launcher art.
+- The app's UI accent stays teal; the owner declined re-seeding it to the logo's blue.
+- Watchlist header: the reorder and add buttons dropped from 48 dp to 32 dp so the four names get the width. 32 dp is
+  the tap-target floor, so further squeezing would mean moving them out of the row instead.
+
+**Tests at close:** backend 457 pass, Flutter 25 pass, `flutter analyze` clean. Commits `d8ca381` (P&L fields), `97b04a5` (charts),
+the branding commit and the header tweak, pushed to `main`.
 
 ---
 
