@@ -167,14 +167,28 @@ class _WatchlistPageState extends State<WatchlistPage> with SingleTickerProvider
                 tabs: [for (final n in kWatchNames) Tab(text: n)],
               ),
             ),
+            // Compact icon buttons: at their default 48 dp each they took a fifth of the row and
+            // squeezed the four names. Sitting them tight together hands that width to the tabs.
             IconButton(
               icon: Icon(_reordering ? Icons.check : Icons.swap_vert),
+              iconSize: 20,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 40),
               tooltip: _reordering ? 'Done reordering' : 'Reorder',
               onPressed: rows.length < 2
                   ? null
                   : () => setState(() => _reordering = !_reordering),
             ),
-            IconButton(icon: const Icon(Icons.add), tooltip: 'Add symbol', onPressed: _addSymbol),
+            IconButton(
+              icon: const Icon(Icons.add),
+              iconSize: 20,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 40),
+              tooltip: 'Add symbol',
+              onPressed: _addSymbol,
+            ),
           ]),
         ),
         Expanded(
