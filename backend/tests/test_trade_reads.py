@@ -71,6 +71,23 @@ def test_readout_realised_is_zero_without_sells(client):
     assert D(readout["realised_gross"]) == D("0")
 
 
+def test_trades_carry_entry_and_exit_prices(client):
+    """The closed card shows both prices: avg_cost is None once the position has closed, so the
+    list carries the quantity-weighted average of the buy fills and of the sell fills."""
+    tid = _trade(client)
+    _open_position(client, tid, qty=5)                   # limit buy 1400 fills at the best ask 1367.8
+    params = {"portfolio_id": _pid(client, "Momentum")}
+    row = [t for t in client.get("/trades", params=params).json() if t["trade_id"] == tid][0]
+    assert row["entry_price"] == "1367.80" and row["exit_price"] is None
+    client.post(f"/snapshots/{KEY}", json=_depth_body(RELIANCE_1442))
+    assert client.post(f"/trades/{tid}/exit-all").status_code == 200  # market sell at best bid 1367.7
+    row = [t for t in client.get("/trades", params=params).json() if t["trade_id"] == tid][0]
+    assert row["status"] == "CLOSED"
+    assert row["avg_cost"] is None
+    assert row["entry_price"] == "1367.80"
+    assert row["exit_price"] == "1367.70"
+
+
 def _pid(client, name):
     return [p for p in client.get("/portfolios").json() if p["name"] == name][0]["id"]
 

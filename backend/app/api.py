@@ -1188,6 +1188,17 @@ def list_trades(portfolio_id: str) -> list[dict]:
             "SELECT DISTINCT trade_id FROM orders "
             "WHERE status IN ('WAITING_TRIGGER','PENDING','PARTIALLY_FILLED')")}
         live |= {tid for (tid,) in c.execute("SELECT trade_id FROM pending_stops")}
+        # Entry and exit prices: quantity-weighted average of the buys and of the sells. One
+        # query for the whole list. avg_cost is None once a trade is closed, so the closed card
+        # reads these instead; exit_price is None until something is sold.
+        buys: dict[str, list] = {}
+        sells: dict[str, list] = {}
+        if ids:
+            marks = ",".join("?" * len(ids))
+            for tid, side, price, qty in c.execute(
+                    f"SELECT trade_id, side, price, qty FROM executions "
+                    f"WHERE trade_id IN ({marks})", ids):
+                (buys if side == "BUY" else sells).setdefault(tid, []).append((price, qty))
         out = []
         charges_by_trade = charge_store.by_trade(c, portfolio_id)
         for r in rows:
@@ -1202,6 +1213,8 @@ def list_trades(portfolio_id: str) -> list[dict]:
             out.append({"trade_id": r["id"], "instrument_key": r["instrument_key"],
                         "symbol": r["symbol"], "thesis": r["thesis"], "status": r["status"],
                         "open_qty": qty, "avg_cost": None if avg is None else str(avg),
+                        "entry_price": _avg_fill_price(buys.get(r["id"], [])),
+                        "exit_price": _avg_fill_price(sells.get(r["id"], [])),
                         "realised_gross": r["realized_gross"], "opened_at_ms": opened,
                         "charges": str(charges.quantize(D("0.01"), rounding=ROUND_HALF_UP)),
                         "realised_net": str((gross - charges).quantize(D("0.01"), rounding=ROUND_HALF_UP)),

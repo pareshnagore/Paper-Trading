@@ -681,6 +681,23 @@ class _ClosedCard extends StatelessWidget {
                       Row(
                         children: [
                           _Metric(
+                            label: 'Entry',
+                            value: price(trade['entry_price'] as String?),
+                            tabular: tabular,
+                            color: Brand.buy,
+                          ),
+                          _Metric(
+                            label: 'Exit',
+                            value: price(trade['exit_price'] as String?),
+                            tabular: tabular,
+                            color: Brand.sell,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          _Metric(
                             label: 'Gross',
                             value: signedInr(trade['realised_gross']),
                             tabular: tabular,
