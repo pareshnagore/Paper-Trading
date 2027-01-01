@@ -26,6 +26,10 @@ class _Collapse {
   static final Map<String, bool> closed = {};
 }
 
+/// Whether Closed was the Positions tab last open, kept for the life of the app process like the
+/// watchlist tab: leaving the screen and coming back restores it; a cold start opens on Open.
+bool kShowClosedPositions = false;
+
 class _PositionsPageState extends State<PositionsPage>
     with WidgetsBindingObserver {
   static const _order = kPortfolios;
@@ -43,7 +47,7 @@ class _PositionsPageState extends State<PositionsPage>
   final List<Map<String, dynamic>> _closed = [];
   Timer? _timer;
   bool _inFlight = false;
-  bool _showClosed = false;
+  bool _showClosed = kShowClosedPositions;
   String? _error;
   bool _loading = true;
 
@@ -126,6 +130,7 @@ class _PositionsPageState extends State<PositionsPage>
   }
 
   void _selectTab(bool closed) {
+    kShowClosedPositions = closed;
     setState(() => _showClosed = closed);
     if (closed) {
       // Entering Closed: fetch the trade lists the timer skips, and stop the timer.

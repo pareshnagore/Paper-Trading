@@ -20,8 +20,14 @@ class OrdersPage extends StatefulWidget {
 
 const _openStatuses = {'PENDING', 'PARTIALLY_FILLED', 'WAITING_TRIGGER'};
 
+/// The Orders tab the owner was last on (0 Open, 1 Filled, 2 Cancelled), kept for the life of
+/// the app process like the watchlist tab: leaving the screen and coming back restores it; a
+/// cold start opens on Open.
+int kLastOrdersTab = 0;
+
 class _OrdersPageState extends State<OrdersPage> with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 3, vsync: this);
+  late final TabController _tabs = TabController(
+      length: 3, vsync: this, initialIndex: kLastOrdersTab.clamp(0, 2));
   List<Map<String, dynamic>> _orders = [];
   String? _error;
   bool _loading = true;
@@ -29,6 +35,7 @@ class _OrdersPageState extends State<OrdersPage> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
+    _tabs.addListener(() => kLastOrdersTab = _tabs.index);
     _load();
   }
 
