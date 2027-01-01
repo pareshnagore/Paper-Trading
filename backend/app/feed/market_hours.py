@@ -7,10 +7,9 @@ a holiday missing from this list is caught by the feed status, not by this modul
 
 Sources (2026 list, cross-checked): profitmart.in and insightpier.com, both
 citing NSE circulars. NSE's own table did not load during research.
-The 2027 set is tentative: no NSE circular exists yet, so it is built from
-published tentative lists (see the comment above it). Re-verify against NSE
-circulars each December, and replace the tentative year as soon as the
-official list appears.
+The 2027 set is NSE's official 2027 trading-holiday list (checked 1 Jan 2027);
+it matches the tentative set assembled in Dec 2026 exactly. Re-verify against
+NSE's published list each December.
 """
 
 from __future__ import annotations
@@ -43,16 +42,14 @@ HOLIDAYS_2026: frozenset[date] = frozenset({
     date(2026, 12, 25),  # Christmas
 })
 
-# 2027 is TENTATIVE. NSE has not published its 2027 circular yet (checked 12 Dec 2026);
-# this is built from published tentative lists: the source article
-# (choiceindia.com, stock-market-holidays-2027) cross-checked against eqmint, pocketful,
-# smarteduguide and myalgoai. They agree on every date here except the two marked below.
-# Replace with the official list when the circular appears, and diff it against this set.
+# NSE's official 2027 trading-holiday list (CM segment, nseindia.in holiday-master,
+# checked 1 Jan 2027). Diffed against the tentative set of 12 Dec 2026: identical, so the
+# list loaded since that date needed no date changes - only this name and source note.
 #
 # Why it matters: a year with no calendar makes is_trading_day raise, so the feed, the
 # 15:20 reminder and the EOD scheduler all skip the day. A wrong holiday costs one lost
 # trading day; a missing one leaves the app running against a closed exchange.
-HOLIDAYS_2027_TENTATIVE: frozenset[date] = frozenset({
+HOLIDAYS_2027: frozenset[date] = frozenset({
     date(2027, 1, 26),   # Republic Day (Tuesday) - certain
     date(2027, 3, 10),   # Id-ul-Fitr (Wednesday) - moon sighting, may shift by a day
     date(2027, 3, 22),   # Holi (Monday) - UNCERTAIN: some lists say 23 Mar; 2026 precedent
@@ -71,7 +68,7 @@ HOLIDAYS_2027_TENTATIVE: frozenset[date] = frozenset({
 # Maharashtra Day 1 May, Independence Day 15 Aug, Ganesh Chaturthi 4 Sep, Gandhi Jayanti 2 Oct,
 # Dussehra 9 Oct, Diwali Balipratipada 30 Oct, Guru Nanak Jayanti 14 Nov, Christmas 25 Dec.
 
-HOLIDAYS = {2026: HOLIDAYS_2026, 2027: HOLIDAYS_2027_TENTATIVE}
+HOLIDAYS = {2026: HOLIDAYS_2026, 2027: HOLIDAYS_2027}
 
 
 def _to_ist(dt: datetime) -> datetime:
