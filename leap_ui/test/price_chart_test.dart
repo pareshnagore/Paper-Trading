@@ -36,7 +36,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('draws fill dots and entry/exit lines, including a fill older than the bars',
+  testWidgets('draws fill dots and entry/exit segments, including a fill older than the bars',
       (tester) async {
     final bars = [for (var i = 0; i < 120; i++) _bar(i, 100 + i.toDouble())];
     final fills = [
@@ -44,7 +44,17 @@ void main() {
       ChartFill(isBuy: false, price: 112.0, time: bars[90].time),
       ChartFill(isBuy: true, price: 80.0, time: bars.first.time - 86400000), // off the left edge
     ];
-    const levels = [ChartLevel(isEntry: true, price: 108.0), ChartLevel(isEntry: false, price: 112.0)];
+    final levels = [
+      ChartLevel(isEntry: true, price: 108.0, time: bars[40].time, tradeId: 't1'),
+      ChartLevel(isEntry: false, price: 112.0, time: bars[90].time, tradeId: 't1'),
+      // An open trade, an exit whose entry is off the window, and a same-bar entry+exit.
+      ChartLevel(isEntry: true, price: 115.0, time: bars[100].time, tradeId: 't2'),
+      ChartLevel(isEntry: false, price: 100.0, time: bars[5].time, tradeId: 't3'),
+      ChartLevel(isEntry: true, price: 101.0, time: bars[110].time, tradeId: 't4'),
+      ChartLevel(isEntry: false, price: 102.0, time: bars[110].time, tradeId: 't4'),
+      // An anchor on the newest bar has no bar to the right yet.
+      ChartLevel(isEntry: true, price: 119.0, time: bars[119].time, tradeId: 't5'),
+    ];
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: SizedBox(height: 400, child: PriceChart(bars: bars, fills: fills, levels: levels)),
@@ -54,7 +64,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Marks arriving after the candles (the page fetches them separately) redraw cleanly, and
-    // replacing an identical set does not stack duplicate price lines.
+    // replacing an identical set removes and rebuilds the segments instead of stacking them.
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: SizedBox(

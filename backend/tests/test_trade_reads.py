@@ -104,6 +104,12 @@ def test_fills_for_an_instrument_cover_every_portfolio(client):
     assert all(isinstance(f["ts_ms"], int) and f["order_id"] for f in body["fills"])
     assert {(lv["trade_id"], lv["kind"], lv["price"]) for lv in body["levels"]} == {
         (closed, "ENTRY", "1367.80"), (closed, "EXIT", "1367.70"), (other, "ENTRY", "1367.80")}
+    # Each level carries the bar it anchors on: the first buy's fill time for an entry, the
+    # last sell's for an exit.
+    closed_fills = {f["side"]: f["ts_ms"] for f in body["fills"] if f["trade_id"] == closed}
+    levels = {(lv["trade_id"], lv["kind"]): lv["ts_ms"] for lv in body["levels"]}
+    assert levels[(closed, "ENTRY")] == closed_fills["BUY"]
+    assert levels[(closed, "EXIT")] == closed_fills["SELL"]
     assert client.get("/fills", params={"instrument_key": "NSE_EQ|NOPE"}).json()["fills"] == []
 
 

@@ -1254,10 +1254,17 @@ def instrument_fills(instrument_key: str) -> dict:
               "ts_ms": o["ts_ms"]} for oid, o in by_order.items()]
     levels = []
     for tid in dict.fromkeys(f["trade_id"] for f in fills):
+        trade_fills = [f for f in fills if f["trade_id"] == tid]
+        # The segment anchors: an entry line starts at the first buy order's bar; an exit line
+        # starts at the last sell order's bar (the one that closed the trade).
+        anchors = {"ENTRY": [f for f in trade_fills if f["side"] == "BUY"],
+                   "EXIT": [f for f in trade_fills if f["side"] == "SELL"]}
         for kind, book in (("ENTRY", buys), ("EXIT", sells)):
             avg = _avg_fill_price(book.get(tid, []))
             if avg is not None:
-                levels.append({"trade_id": tid, "kind": kind, "price": avg})
+                rows = anchors[kind]
+                ts = rows[0]["ts_ms"] if kind == "ENTRY" else rows[-1]["ts_ms"]
+                levels.append({"trade_id": tid, "kind": kind, "price": avg, "ts_ms": ts})
     return {"instrument_key": instrument_key, "fills": fills, "levels": levels}
 
 

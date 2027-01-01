@@ -65,16 +65,28 @@ class ChartFill {
       );
 }
 
-/// A trade's average entry or exit price, drawn as a thin horizontal line across the pane.
+/// A trade's average entry or exit price, drawn as a thin horizontal segment starting on the
+/// bar of [time]: an entry runs right until the exit (or [_PriceChartState._segmentBars] bars),
+/// an exit runs [_PriceChartState._segmentBars] bars right. [tradeId] pairs an entry with its
+/// exit so the entry segment can stop at the exit candle.
 class ChartLevel {
-  const ChartLevel({required this.isEntry, required this.price});
+  const ChartLevel({
+    required this.isEntry,
+    required this.price,
+    required this.time,
+    this.tradeId = '',
+  });
 
   final bool isEntry;
   final double price;
+  final int time;
+  final String tradeId;
 
   factory ChartLevel.fromJson(Map<String, dynamic> json) => ChartLevel(
         isEntry: json['kind'] == 'ENTRY',
         price: _num(json['price']),
+        time: (json['ts_ms'] as num).toInt(),
+        tradeId: '${json['trade_id'] ?? ''}',
       );
 }
 
@@ -84,9 +96,11 @@ class ChartLevel {
 /// [onNeedOlder] fires once each time the bar list grows, when the view is scrolled near the
 /// oldest loaded bar — the page uses it to load an earlier window.
 ///
-/// [fills] draws one dot per fill at its price, on the candle holding the fill time (green buy,
-/// red sell). [levels] draws a thin horizontal line at each trade's average entry and exit
-/// price, in the same colours. Both are drawn only where the loaded bars reach back to.
+/// [fills] draws one dot per order at its average fill price, on the candle holding its last
+/// fill (green buy, red sell). [levels] draws a thin horizontal segment per trade: an entry
+/// segment from the entry candle to the exit candle (or 30 candles, whichever comes first), an
+/// exit segment from the exit candle 30 candles forward. Both are drawn only where the loaded
+/// bars reach.
 class PriceChart extends StatefulWidget {
   const PriceChart({
     super.key,
@@ -108,11 +122,14 @@ class PriceChart extends StatefulWidget {
 class _PriceChartState extends State<PriceChart> {
   static const _initialBarsInView = 60;
 
+  /// How far an entry or exit segment runs to the right of its anchor candle, in bars.
+  static const _segmentBars = 30;
+
   late final ChartController _chart;
   late final CandlestickSeriesApi _candles;
   late final HistogramSeriesApi _volume;
   late final SeriesMarkersPlugin _markers;
-  final List<PriceLineApi> _lines = [];
+  final List<LineSeriesApi> _segments = [];
   bool _drawn = false;
   bool _askedOlder = false;
 
@@ -212,27 +229,29 @@ class _PriceChartState extends State<PriceChart> {
     _drawMarks();
   }
 
-  /// The bar a fill belongs to: the newest bar starting at or before the fill time. Fills
+  /// Index of the bar a fill belongs to: the newest bar starting at or before its time. Fills
   /// older than the oldest loaded bar have no bar here and draw nothing until the page pages
   /// back that far.
-  int? _barTimeFor(int fillMs) {
+  int? _indexFor(int ms) {
     int? found;
-    for (final b in widget.bars) {
-      if (b.time > fillMs) break;
-      found = b.time;
+    for (var i = 0; i < widget.bars.length; i++) {
+      if (widget.bars[i].time > ms) break;
+      found = i;
     }
     return found;
   }
 
-  /// Fill dots at their exact price on the candle of the fill, and a thin line per trade's
-  /// average entry and exit price. Rebuilt with the bars, so paging back reveals older marks.
+  /// Fill dots at their exact price on the candle of the fill, and a thin horizontal segment
+  /// per trade's entry and exit price. Rebuilt with the bars, so paging back reveals older
+  /// marks.
   void _drawMarks() {
+    final bars = widget.bars;
     final markers = <SeriesMarker>[];
     for (final f in widget.fills) {
-      final t = _barTimeFor(f.time);
-      if (t == null) continue;
+      final i = _indexFor(f.time);
+      if (i == null) continue;
       markers.add(SeriesMarker(
-        time: _engineTime(t),
+        time: _engineTime(bars[i].time),
         position: SeriesMarkerPosition.atPriceMiddle,
         shape: SeriesMarkerShape.circle,
         color: f.isBuy ? Brand.buy : Brand.sell,
@@ -241,24 +260,60 @@ class _PriceChartState extends State<PriceChart> {
     }
     _markers.setMarkers(markers);
 
-    for (final line in _lines) {
-      _candles.removePriceLine(line);
+    for (final s in _segments) {
+      _chart.removeSeries(s);
     }
-    _lines.clear();
-    // Two trades at the same average price share one line: a second copy would just darken it.
-    final seen = <String>{};
+    _segments.clear();
+
+    // One entry and one exit per trade: the entry stops at the exit candle (or _segmentBars
+    // later); the exit runs _segmentBars from its own candle.
+    final entries = <String, ChartLevel>{};
+    final exits = <String, ChartLevel>{};
     for (final lv in widget.levels) {
-      final key = '${lv.isEntry ? 'E' : 'X'}:${lv.price.toStringAsFixed(2)}';
-      if (!seen.add(key)) continue;
-      _lines.add(_candles.createPriceLine(PriceLineOptions(
-        price: lv.price,
-        color: lv.isEntry ? Brand.buy : Brand.sell,
-        lineWidth: 1,
-        lineStyle: LineStyle.solid,
-        title: lv.isEntry ? 'Entry' : 'Exit',
-        id: key,
-      )));
+      (lv.isEntry ? entries : exits)[lv.tradeId] = lv;
     }
+    final lastIndex = bars.length - 1;
+    void addExit(ChartLevel exit, int exitIdx) {
+      var end = exitIdx + _segmentBars;
+      _addSegment(exitIdx, end > lastIndex ? lastIndex : end, exit.price, Brand.sell);
+    }
+
+    for (final e in entries.entries) {
+      final entryIdx = _indexFor(e.value.time);
+      if (entryIdx == null) continue;
+      final exit = exits[e.key];
+      final exitIdx = exit == null ? null : _indexFor(exit.time);
+      var end = exitIdx ?? entryIdx + _segmentBars;
+      if (end > entryIdx + _segmentBars) end = entryIdx + _segmentBars;
+      if (end > lastIndex) end = lastIndex;
+      _addSegment(entryIdx, end, e.value.price, Brand.buy);
+      if (exit != null && exitIdx != null) addExit(exit, exitIdx);
+    }
+    // An exit whose entry was older than the loaded window still draws its own segment.
+    for (final x in exits.entries) {
+      if (entries.containsKey(x.key)) continue;
+      final exitIdx = _indexFor(x.value.time);
+      if (exitIdx != null) addExit(x.value, exitIdx);
+    }
+  }
+
+  /// One horizontal segment at [price] from bar [start] to bar [end], as its own thin line
+  /// series with no axis label and no last-price marker. Nothing is drawn when [end] <= [start]:
+  /// there are no two bars to span (an anchor on the newest bar, or an exit on its entry bar).
+  void _addSegment(int start, int end, double price, Color color) {
+    if (end <= start) return;
+    final s = _chart.addLineSeries(LineSeriesOptions(
+      color: color,
+      lineWidth: 1,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      crosshairMarkerVisible: false,
+    ));
+    s.setData([
+      LineData(time: _engineTime(widget.bars[start].time), value: price),
+      LineData(time: _engineTime(widget.bars[end].time), value: price),
+    ]);
+    _segments.add(s);
   }
 
   void _onRangeChanged(LogicalRange? range) {
