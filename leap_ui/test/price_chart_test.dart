@@ -35,4 +35,39 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('draws fill dots and entry/exit lines, including a fill older than the bars',
+      (tester) async {
+    final bars = [for (var i = 0; i < 120; i++) _bar(i, 100 + i.toDouble())];
+    final fills = [
+      ChartFill(isBuy: true, price: 108.0, time: bars[40].time + 60000),
+      ChartFill(isBuy: false, price: 112.0, time: bars[90].time),
+      ChartFill(isBuy: true, price: 80.0, time: bars.first.time - 86400000), // off the left edge
+    ];
+    const levels = [ChartLevel(isEntry: true, price: 108.0), ChartLevel(isEntry: false, price: 112.0)];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SizedBox(height: 400, child: PriceChart(bars: bars, fills: fills, levels: levels)),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+
+    // Marks arriving after the candles (the page fetches them separately) redraw cleanly, and
+    // replacing an identical set does not stack duplicate price lines.
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          height: 400,
+          child: PriceChart(bars: bars, fills: fills, levels: levels),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+  });
 }

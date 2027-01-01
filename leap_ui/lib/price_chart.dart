@@ -48,16 +48,58 @@ double _num(Object? value) {
   return double.tryParse('${value ?? 0}') ?? 0;
 }
 
+/// One order's fills on the chart: which side, its quantity-weighted average fill price, and
+/// the time of its last fill (epoch ms). Every trade of the instrument is included, so a repeat
+/// buy or a partial exit is its own dot.
+class ChartFill {
+  const ChartFill({required this.isBuy, required this.price, required this.time});
+
+  final bool isBuy;
+  final double price;
+  final int time;
+
+  factory ChartFill.fromJson(Map<String, dynamic> json) => ChartFill(
+        isBuy: json['side'] == 'BUY',
+        price: _num(json['price']),
+        time: (json['ts_ms'] as num).toInt(),
+      );
+}
+
+/// A trade's average entry or exit price, drawn as a thin horizontal line across the pane.
+class ChartLevel {
+  const ChartLevel({required this.isEntry, required this.price});
+
+  final bool isEntry;
+  final double price;
+
+  factory ChartLevel.fromJson(Map<String, dynamic> json) => ChartLevel(
+        isEntry: json['kind'] == 'ENTRY',
+        price: _num(json['price']),
+      );
+}
+
 /// The price chart. This is the only file that knows the chart package exists, so the engine can
 /// be replaced (for the upstream JS build in a WebView, say) by rewriting this widget alone.
 ///
 /// [onNeedOlder] fires once each time the bar list grows, when the view is scrolled near the
 /// oldest loaded bar — the page uses it to load an earlier window.
+///
+/// [fills] draws one dot per fill at its price, on the candle holding the fill time (green buy,
+/// red sell). [levels] draws a thin horizontal line at each trade's average entry and exit
+/// price, in the same colours. Both are drawn only where the loaded bars reach back to.
 class PriceChart extends StatefulWidget {
-  const PriceChart({super.key, required this.bars, this.onNeedOlder});
+  const PriceChart({
+    super.key,
+    required this.bars,
+    this.onNeedOlder,
+    this.fills = const [],
+    this.levels = const [],
+  });
 
   final List<ChartBar> bars;
   final VoidCallback? onNeedOlder;
+  final List<ChartFill> fills;
+  final List<ChartLevel> levels;
 
   @override
   State<PriceChart> createState() => _PriceChartState();
@@ -69,6 +111,8 @@ class _PriceChartState extends State<PriceChart> {
   late final ChartController _chart;
   late final CandlestickSeriesApi _candles;
   late final HistogramSeriesApi _volume;
+  late final SeriesMarkersPlugin _markers;
+  final List<PriceLineApi> _lines = [];
   bool _drawn = false;
   bool _askedOlder = false;
 
@@ -83,6 +127,7 @@ class _PriceChartState extends State<PriceChart> {
       ),
     );
     _candles = _chart.addCandlestickSeries(const CandlestickSeriesOptions(borderVisible: false));
+    _markers = createSeriesMarkers(_candles);
     _volume = _chart.addHistogramSeries(const HistogramSeriesOptions(
       priceScaleId: 'volume',
       priceFormat: PriceFormat.volume(),
@@ -164,6 +209,56 @@ class _PriceChartState extends State<PriceChart> {
           .setVisibleLogicalRange(LogicalRange(range.from + shift, range.to + shift));
     }
     _drawn = true;
+    _drawMarks();
+  }
+
+  /// The bar a fill belongs to: the newest bar starting at or before the fill time. Fills
+  /// older than the oldest loaded bar have no bar here and draw nothing until the page pages
+  /// back that far.
+  int? _barTimeFor(int fillMs) {
+    int? found;
+    for (final b in widget.bars) {
+      if (b.time > fillMs) break;
+      found = b.time;
+    }
+    return found;
+  }
+
+  /// Fill dots at their exact price on the candle of the fill, and a thin line per trade's
+  /// average entry and exit price. Rebuilt with the bars, so paging back reveals older marks.
+  void _drawMarks() {
+    final markers = <SeriesMarker>[];
+    for (final f in widget.fills) {
+      final t = _barTimeFor(f.time);
+      if (t == null) continue;
+      markers.add(SeriesMarker(
+        time: _engineTime(t),
+        position: SeriesMarkerPosition.atPriceMiddle,
+        shape: SeriesMarkerShape.circle,
+        color: f.isBuy ? Brand.buy : Brand.sell,
+        price: f.price,
+      ));
+    }
+    _markers.setMarkers(markers);
+
+    for (final line in _lines) {
+      _candles.removePriceLine(line);
+    }
+    _lines.clear();
+    // Two trades at the same average price share one line: a second copy would just darken it.
+    final seen = <String>{};
+    for (final lv in widget.levels) {
+      final key = '${lv.isEntry ? 'E' : 'X'}:${lv.price.toStringAsFixed(2)}';
+      if (!seen.add(key)) continue;
+      _lines.add(_candles.createPriceLine(PriceLineOptions(
+        price: lv.price,
+        color: lv.isEntry ? Brand.buy : Brand.sell,
+        lineWidth: 1,
+        lineStyle: LineStyle.solid,
+        title: lv.isEntry ? 'Entry' : 'Exit',
+        id: key,
+      )));
+    }
   }
 
   void _onRangeChanged(LogicalRange? range) {
@@ -176,6 +271,7 @@ class _PriceChartState extends State<PriceChart> {
   @override
   void dispose() {
     _chart.timeScale().unsubscribeVisibleLogicalRangeChange(_onRangeChanged);
+    _markers.detach();
     _chart.dispose();
     super.dispose();
   }

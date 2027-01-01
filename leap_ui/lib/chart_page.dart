@@ -46,6 +46,8 @@ class _ChartPageState extends State<ChartPage> {
 
   String _label = 'D';
   List<ChartBar> _bars = [];
+  List<ChartFill> _fills = const [];
+  List<ChartLevel> _levels = const [];
   bool _loading = true;
   bool _askingOlder = false;
   /// Set when Upstox stops returning older bars: the page stops asking until the frame changes,
@@ -60,6 +62,7 @@ class _ChartPageState extends State<ChartPage> {
   void initState() {
     super.initState();
     _load();
+    _loadMarks();
     _syncTimer();
   }
 
@@ -102,6 +105,27 @@ class _ChartPageState extends State<ChartPage> {
     }
   }
 
+  /// Fill dots and entry/exit lines: every trade of this instrument, in any portfolio. A
+  /// failed read leaves the chart unmarked instead of breaking the candles.
+  Future<void> _loadMarks() async {
+    try {
+      final body = await widget.api.fills(widget.instrumentKey);
+      if (!mounted) return;
+      setState(() {
+        _fills = [
+          for (final row in (body['fills'] as List? ?? const []))
+            ChartFill.fromJson(Map<String, dynamic>.from(row as Map)),
+        ];
+        _levels = [
+          for (final row in (body['levels'] as List? ?? const []))
+            ChartLevel.fromJson(Map<String, dynamic>.from(row as Map)),
+        ];
+      });
+    } on ApiException {
+      // no marks is fine: the chart still shows the candles
+    }
+  }
+
   /// Replace or extend the newest bars, keeping everything already paged back.
   Future<void> _refreshNewest({bool bypassCache = false}) async {
     if (_loading || _askingOlder) return;
@@ -116,6 +140,7 @@ class _ChartPageState extends State<ChartPage> {
       }
       final merged = byTime.values.toList()..sort((a, b) => a.time.compareTo(b.time));
       setState(() => _bars = merged);
+      await _loadMarks(); // a fill that just happened gets its dot on the next tick
     } on ApiException {
       // A failed refresh leaves the last good chart on screen; the next tick tries again.
     }
@@ -203,7 +228,7 @@ class _ChartPageState extends State<ChartPage> {
         Expanded(
           child: Stack(children: [
             if (_bars.isNotEmpty)
-              PriceChart(bars: _bars, onNeedOlder: _loadOlder)
+              PriceChart(bars: _bars, onNeedOlder: _loadOlder, fills: _fills, levels: _levels)
             else if (_loading)
               const Center(child: CircularProgressIndicator())
             else

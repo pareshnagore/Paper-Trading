@@ -88,6 +88,36 @@ def test_trades_carry_entry_and_exit_prices(client):
     assert row["exit_price"] == "1367.70"
 
 
+def test_fills_for_an_instrument_cover_every_portfolio(client):
+    """The chart's marks: one dot per order for the stock in any portfolio, and the trade's
+    average entry and exit levels."""
+    closed = _trade(client)                              # Momentum: buy 5, exit all
+    _open_position(client, closed, qty=5)
+    client.post(f"/snapshots/{KEY}", json=_depth_body(RELIANCE_1442))
+    assert client.post(f"/trades/{closed}/exit-all").status_code == 200
+    other = client.post("/trades", json={"portfolio": "Swing", "instrument_key": KEY,
+                                         "symbol": "RELIANCE"}).json()["trade_id"]
+    _open_position(client, other, qty=2)                 # Swing: still open, buy only
+    body = client.get("/fills", params={"instrument_key": KEY}).json()
+    assert {(f["trade_id"], f["side"], f["price"], f["qty"]) for f in body["fills"]} == {
+        (closed, "BUY", "1367.80", 5), (closed, "SELL", "1367.70", 5), (other, "BUY", "1367.80", 2)}
+    assert all(isinstance(f["ts_ms"], int) and f["order_id"] for f in body["fills"])
+    assert {(lv["trade_id"], lv["kind"], lv["price"]) for lv in body["levels"]} == {
+        (closed, "ENTRY", "1367.80"), (closed, "EXIT", "1367.70"), (other, "ENTRY", "1367.80")}
+    assert client.get("/fills", params={"instrument_key": "NSE_EQ|NOPE"}).json()["fills"] == []
+
+
+def test_one_order_walking_depth_levels_is_one_mark_at_its_average_price(client):
+    tid = _trade(client)
+    r = client.post("/orders", json={"trade_id": tid, "side": "BUY", "order_type": "LIMIT",
+                                     "qty": 360, "limit_price": "1367.9", "validity": "GTC"})
+    assert r.status_code == 200, r.text
+    client.post(f"/snapshots/{KEY}", json=_depth_body(RELIANCE_1442))
+    fills = client.get("/fills", params={"instrument_key": KEY}).json()["fills"]
+    assert [(f["side"], f["qty"], f["price"]) for f in fills] == [("BUY", 360, "1367.81")]
+    assert len(fills) == 1                               # 307 + 53 across two levels: one row
+
+
 def _pid(client, name):
     return [p for p in client.get("/portfolios").json() if p["name"] == name][0]["id"]
 

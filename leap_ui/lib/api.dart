@@ -234,6 +234,11 @@ class Api {
   Future<List<Map<String, dynamic>>> trades(String portfolioId) async =>
       _list(await _get('/trades', {'portfolio_id': portfolioId}));
 
+  /// Every fill for one instrument across all portfolios, with each trade's average entry and
+  /// exit price. Feeds the chart's fill dots and price lines; read-only.
+  Future<Map<String, dynamic>> fills(String instrumentKey) async =>
+      Map<String, dynamic>.from(await _get('/fills', {'instrument_key': instrumentKey}));
+
   /// Register this device's FCM token. Called on launch and on every token refresh.
   Future<void> registerPushToken(String token) async =>
       _post('/push/token', {'token': token, 'platform': 'android'});

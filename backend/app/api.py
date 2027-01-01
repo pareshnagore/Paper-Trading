@@ -1225,6 +1225,42 @@ def list_trades(portfolio_id: str) -> list[dict]:
         return out
 
 
+@app.get("/fills")
+def instrument_fills(instrument_key: str) -> dict:
+    """Buy and sell fills for one instrument, across all portfolios, for the chart's marks.
+
+    One entry per order at its quantity-weighted average fill price and the time of its last
+    fill: one order can fill across many depth levels, and one dot per order reads better than
+    a cluster of dots per level. `levels` holds each trade's average entry and exit prices —
+    the same averages as /trades entry_price/exit_price — for the thin lines on the chart.
+    """
+    with _db() as c:
+        rows = c.execute(
+            "SELECT e.order_id, e.trade_id, e.side, e.price, e.qty, e.created_at_ms "
+            "FROM executions e JOIN trades t ON t.id = e.trade_id "
+            "WHERE t.instrument_key = ? ORDER BY e.id", (instrument_key,)).fetchall()
+    by_order: dict[str, dict] = {}
+    buys: dict[str, list] = {}
+    sells: dict[str, list] = {}
+    for r in rows:
+        o = by_order.setdefault(r["order_id"], {"trade_id": r["trade_id"], "side": r["side"],
+                                                "rows": [], "ts_ms": r["created_at_ms"]})
+        o["rows"].append((r["price"], r["qty"]))
+        o["ts_ms"] = max(o["ts_ms"], r["created_at_ms"])
+        (buys if r["side"] == "BUY" else sells).setdefault(r["trade_id"], []).append(
+            (r["price"], r["qty"]))
+    fills = [{"order_id": oid, "trade_id": o["trade_id"], "side": o["side"],
+              "price": _avg_fill_price(o["rows"]), "qty": sum(q for _, q in o["rows"]),
+              "ts_ms": o["ts_ms"]} for oid, o in by_order.items()]
+    levels = []
+    for tid in dict.fromkeys(f["trade_id"] for f in fills):
+        for kind, book in (("ENTRY", buys), ("EXIT", sells)):
+            avg = _avg_fill_price(book.get(tid, []))
+            if avg is not None:
+                levels.append({"trade_id": tid, "kind": kind, "price": avg})
+    return {"instrument_key": instrument_key, "fills": fills, "levels": levels}
+
+
 @app.get("/ledger")
 def cash_ledger(portfolio_id: str, limit: int = 100) -> dict:
     """Every event that moved portfolio cash, oldest first, with a running balance.
